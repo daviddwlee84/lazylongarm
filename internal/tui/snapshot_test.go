@@ -10,6 +10,7 @@ import (
 
 	"github.com/daviddwlee84/lazylongarm/internal/config"
 	"github.com/daviddwlee84/lazylongarm/internal/fleet"
+	"github.com/daviddwlee84/lazylongarm/internal/forward"
 	"github.com/daviddwlee84/lazylongarm/internal/longarm"
 	"github.com/daviddwlee84/lazylongarm/internal/ui/theme"
 )
@@ -21,8 +22,18 @@ func demoModel(color bool, w, h int) *Model {
 		DefaultHub: "hub-1",
 		Targets:    []config.Target{{ID: "build-box", Name: "build-box", SSHHost: "build-box", Hub: "hub-1", WorkerName: "build-box"}, {ID: "old-laptop", Name: "old-laptop", SSHHost: "old-laptop", Hub: "hub-1", WorkerName: "old-laptop"}},
 	}
+	cfg.Forwards = []config.Forward{
+		{Name: "grafana", Worker: "build-box", Remote: "3000"},
+		{Name: "postgres", Worker: "gpu-01", Remote: "db.internal:5432", Local: 15432},
+	}
 	m := New(Options{Config: cfg, Color: color, Mouse: true})
 	m.width, m.height = w, h
+	m.fwdGen = 1
+	m.Update(fwdListMsg{gen: 1, rows: forward.Merge(cfg.Forwards, []longarm.Forward{
+		{Bind: "127.0.0.1", Local: 3000, Worker: "build-box", Remote: "3000", PID: "daemon", Since: "11-30 09:12:44"},
+		{Bind: "127.0.0.1", Local: 8888, Worker: "gpu-01", Remote: "8888", PID: "daemon", Since: "11-30 10:01:02"},
+	}, nil)})
+	m.fwdHTTP["grafana"] = forward.HTTPInfo{Status: 200, Title: "Grafana"}
 	now := time.Now()
 	ts := func(d time.Duration) string { return now.Add(-d).Format(time.RFC3339Nano) }
 	node := func(name, state string, online bool, cpu float64, used int64, endpoints ...string) longarm.Node {
@@ -78,6 +89,8 @@ func TestSnapshots(t *testing.T) {
 				"jobs":         func(m *Model) { m.Update(key("2")) },
 				"jobs-old":     func(m *Model) { m.Update(key("2")); m.Update(key("t")); m.Update(key("G")) },
 				"hub":          func(m *Model) { m.Update(key("3")) },
+				"ports":        func(m *Model) { m.Update(key("4")) },
+				"ports-adhoc":  func(m *Model) { m.Update(key("4")); m.Update(key("G")) },
 				"help":         func(m *Model) { m.Update(key("?")) },
 				"kill-confirm": func(m *Model) { m.Update(key("2")); m.Update(key("K")) },
 				"jobs-dragcopy": func(m *Model) {

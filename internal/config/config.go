@@ -37,6 +37,7 @@ type Config struct {
 	Targets    []Target   `toml:"targets,omitempty"`
 	TUI        TUI        `toml:"tui,omitempty"`
 	Companions Companions `toml:"companions,omitempty"`
+	Forwards   []Forward  `toml:"forwards,omitempty"`
 
 	path    string
 	digest  string
@@ -322,7 +323,7 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("target %s references unknown hub %q", t.ID, t.Hub)
 		}
 	}
-	return nil
+	return validateForwards(c.Forwards, hubs)
 }
 
 // Hub returns the hub with id, or the default hub when id is empty.

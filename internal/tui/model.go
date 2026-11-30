@@ -18,6 +18,7 @@ import (
 	"github.com/daviddwlee84/lazylongarm/internal/config"
 	"github.com/daviddwlee84/lazylongarm/internal/connection"
 	"github.com/daviddwlee84/lazylongarm/internal/fleet"
+	"github.com/daviddwlee84/lazylongarm/internal/forward"
 	"github.com/daviddwlee84/lazylongarm/internal/longarm"
 	"github.com/daviddwlee84/lazylongarm/internal/tailscalehost"
 	"github.com/daviddwlee84/lazylongarm/internal/ui/theme"
@@ -47,9 +48,10 @@ const (
 	tabFleet = iota
 	tabJobs
 	tabHub
+	tabPorts
 )
 
-var tabNames = []string{"Fleet", "Jobs", "Hub"}
+var tabNames = []string{"Fleet", "Jobs", "Hub", "Ports"}
 
 // Model is the dashboard state.
 type Model struct {
@@ -80,7 +82,7 @@ type Model struct {
 	// good (they drive its revocation list), so they are hidden by default,
 	// like `longarm admin nodes` without --all.
 	showRevoked bool
-	selected    [3]string // stable id per tab
+	selected    [4]string // stable id per tab
 	refreshGen  uint64
 	refreshing  bool
 	lastOK      time.Time
@@ -107,6 +109,15 @@ type Model struct {
 	// after it returns selects a job created since then on the Jobs tab.
 	jumpSince time.Time
 	jumpReady bool
+	// jumpPorts shows the Ports tab when the `forward start` form returns.
+	jumpPorts bool
+
+	fwd        []forward.Row
+	fwdErr     string
+	fwdGen     uint64
+	fwdPending bool
+	fwdBusy    bool
+	fwdHTTP    map[string]forward.HTTPInfo // page title per running forward
 }
 
 type logState struct {
@@ -132,7 +143,7 @@ func New(opts Options) *Model {
 	if opts.TailnetCheck == nil {
 		opts.TailnetCheck = tailscalehost.LocalCheck
 	}
-	m := &Model{opts: opts, th: theme.New(opts.Color, true), mouse: opts.Mouse, width: 100, height: 30, logs: map[string]logState{}, execOut: map[string]string{}}
+	m := &Model{opts: opts, th: theme.New(opts.Color, true), mouse: opts.Mouse, width: 100, height: 30, logs: map[string]logState{}, execOut: map[string]string{}, fwdHTTP: map[string]forward.HTTPInfo{}}
 	m.setConfig(opts.Config)
 	return m
 }
@@ -154,7 +165,7 @@ func (m *Model) setConfig(cfg *config.Config) {
 
 // Init starts the first refresh and the ticker.
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(m.refresh(), tick(m.opts.Refresh), m.loadWhoAmI(), tea.RequestBackgroundColor)
+	return tea.Batch(m.refresh(), tick(m.opts.Refresh), m.loadWhoAmI(), m.loadForwards(), tea.RequestBackgroundColor)
 }
 
 type tickMsg time.Time
@@ -525,7 +536,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		cmds := []tea.Cmd{tick(m.opts.Refresh)}
 		if !m.toolBusy {
-			cmds = append(cmds, m.refresh())
+			cmds = append(cmds, m.refresh(), m.loadForwards())
 			if j, ok := m.selectedJob(); ok && m.tab == tabJobs && j.Job.Active() {
 				cmds = append(cmds, m.fetchLog(j))
 			}
@@ -570,6 +581,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case whoamiMsg:
 		m.whoami = msg.w
+		return m, nil
+	case fwdListMsg:
+		return m, m.onForwards(msg)
+	case fwdOpMsg:
+		return m, m.onFwdOp(msg)
+	case fwdProbeMsg:
+		m.fwdHTTP[msg.id] = msg.info
 		return m, nil
 	case hubStatusMsg:
 		if msg.gen == m.hubGen {
@@ -668,7 +686,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.refreshing = false
-		cmds := []tea.Cmd{m.refresh(), m.loadWhoAmI()}
+		m.fwdPending = false
+		m.fwdHTTP = map[string]forward.HTTPInfo{}
+		cmds := []tea.Cmd{m.refresh(), m.loadWhoAmI(), m.loadForwards()}
+		if m.jumpPorts {
+			m.jumpPorts = false
+			if msg.err == nil {
+				cmds = append(cmds, m.switchTab(tabPorts))
+			}
+		}
 		if m.tab == tabHub {
 			m.hubPending = false
 			cmds = append(cmds, m.loadHub())
@@ -769,7 +795,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		m.scrollDetail(l, page)
 		return m, nil
-	case "1", "2", "3":
+	case "1", "2", "3", "4":
 		return m, m.switchTab(int(k[0] - '1'))
 	case "left", "h", "shift+tab":
 		if k == "shift+tab" && m.focusDetail {
@@ -816,6 +842,9 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if j, ok := m.selectedJob(); ok && m.tab == tabJobs {
 			cmds = append(cmds, m.fetchLog(j))
 		}
+		m.fwdPending = false
+		m.fwdHTTP = map[string]forward.HTTPInfo{}
+		cmds = append(cmds, m.loadForwards())
 		m.setStatus("pending", "refreshing")
 		return m, tea.Batch(cmds...)
 	}
@@ -839,14 +868,29 @@ func (m *Model) switchTab(t int) tea.Cmd {
 		}
 	case tabJobs:
 		return m.scheduleLog()
+	case tabPorts:
+		return m.probeSelectedFwd()
 	}
 	return nil
 }
 
 func (m *Model) afterMove() tea.Cmd {
 	m.detailScroll, m.detailFollow, m.drag = 0, m.tab == tabJobs, nil
-	if m.tab == tabJobs {
+	switch m.tab {
+	case tabJobs:
 		return m.scheduleLog()
+	case tabPorts:
+		return m.probeSelectedFwd()
+	}
+	return nil
+}
+
+// probeSelectedFwd reads the selected forward's page title once.
+func (m *Model) probeSelectedFwd() tea.Cmd {
+	if r, ok := m.selectedFwd(); ok {
+		if _, have := m.fwdHTTP[r.ID()]; !have {
+			return m.probeFwd(r)
+		}
 	}
 	return nil
 }
@@ -866,6 +910,12 @@ func (m *Model) ids() []string {
 		var out []string
 		for _, j := range m.visibleJobs() {
 			out = append(out, j.Job.Spec.ID+"@"+j.Job.CreatedAt)
+		}
+		return out
+	case tabPorts:
+		out := make([]string, len(m.fwd))
+		for i, r := range m.fwd {
+			out[i] = r.ID()
 		}
 		return out
 	}
@@ -893,7 +943,7 @@ func (m *Model) moveTo(i int) {
 }
 
 func (m *Model) clampSelection() {
-	for _, t := range []int{tabFleet, tabJobs} {
+	for _, t := range []int{tabFleet, tabJobs, tabPorts} {
 		saved := m.tab
 		m.tab = t
 		ids := m.ids()
@@ -1007,6 +1057,11 @@ func (m *Model) actions() []action {
 				return m.runTool("Add Colab worker", "worker", "colab", "add", "--interactive")
 			}},
 			action{"peer", "add peer (worker + client)", []string{"P"}, hasHub && !m.toolBusy, func() tea.Cmd { return m.runTool("Add peer", "peer", "add") }},
+			action{"forward", "forward a port", []string{"f"}, live && row.Online && !m.toolBusy, func() tea.Cmd {
+				cmd := m.runTool("Forward from "+row.Name, "forward", "start", "--interactive", row.Name)
+				m.jumpPorts = cmd != nil
+				return cmd
+			}},
 			action{"try", "try uname", []string{"x", "enter"}, ok && row.Online, func() tea.Cmd { return m.tryWorker(row.Name) }},
 			action{"ssh", "longarm ssh", []string{"s"}, ok && row.InHub && !m.toolBusy, func() tea.Cmd { return m.runProcess("longarm ssh "+row.Name, "ssh", row.Name) }},
 			action{"remotes", "hc/herdr remote", []string{"R"}, ok && row.SSHHost != "" && !m.toolBusy, func() tea.Cmd {
@@ -1071,6 +1126,8 @@ func (m *Model) actions() []action {
 				return m.scheduleLog()
 			}},
 		)
+	case tabPorts:
+		out = append(out, m.portsActions()...)
 	case tabHub:
 		out = append(out,
 			action{"setup", map[bool]string{true: "rerun hub setup", false: "hub setup"}[hasHub], []string{"S"}, !m.toolBusy, func() tea.Cmd { return m.runTool("Hub setup", "hub", "setup") }},

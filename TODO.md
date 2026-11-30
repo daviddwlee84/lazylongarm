@@ -92,8 +92,14 @@ user service), `worker ls`, `status`, dashboard (Fleet/Jobs/Hub), embedded skill
   short TTL codes, `longarmd leave` + destroy; separate "disposable" hub or
   labels. Colab is done (`worker colab`); its shape is the template.
   → [backlog](backlog/ephemeral-cloud-workers.md)
-- **Ports/forwards tab (P3, M)**: `longarm forward --list/--bg/--stop`, `link ls`,
-  open in browser; Web preview if upstream #159 lands.
+- **Port forwards, follow-ups (P3, S)**: `forward` and the Ports tab are in
+  (preflight, `[[forwards]]` profiles, ad-hoc forwards). Still open: `longarm
+  link ls` (worker-to-worker links) in the Ports tab, a `forward up` hook at
+  login (launchd / systemd user unit) if reopening by hand proves annoying,
+  and Web preview if upstream #159 lands.
+- **Localhost domains for forwards (P3, M)**: `http://grafana.localhost:<port>`
+  instead of remembering which port is which, from a built-in Host-routing
+  proxy over the forwards (no Traefik). → [backlog](backlog/localhost-domains.md)
 - **Non-apt hub hosts (P3, M)**: bare `longarm-hub-linux-*` + the upstream
   unit; dnf repo for Fedora/RHEL.
 - **Import hosts from other inventories (P3, S)**: read `dev fleet config show` /
@@ -162,7 +168,8 @@ Upstream issues worth filing (Longarm): `longarm skill print [reference]` /
 binary; low priority since copies already auto-refresh per release);
 `longarmd join --code-stdin` and `longarm join --code-stdin` (`peer add`
 and `hub setup` must put the client code on argv);
-`speedtest` missing from `cliFeatures`; `.deb` asset names differ from the docs
+`longarm forward --list --json` (we parse the text table; `--list` has no
+machine-readable form and no feature name); `speedtest` missing from `cliFeatures`; `.deb` asset names differ from the docs
 (`longarm-linux-amd64.deb` vs `longarm_<v>_<arch>.deb`). Already filed: #159
 (web previews), #160 (XDG), #161 (worker completion for `ssh`, `desktop`,
 `speedtest`, `cp`, `agent-sessions`, `handoff`), #162 (count more coding

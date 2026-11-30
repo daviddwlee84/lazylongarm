@@ -386,6 +386,8 @@ func TestEverySizeRendersWithinBounds(t *testing.T) {
 		func(m *Model) {},
 		func(m *Model) { m.Update(key("2")) },
 		func(m *Model) { m.Update(key("3")) },
+		func(m *Model) { m.Update(key("4")) },
+		func(m *Model) { m.Update(key("4")); m.Update(key("G")); m.Update(key("?")) },
 		func(m *Model) { m.Update(key("?")) },
 		func(m *Model) { m.Update(key("2")); m.Update(key("K")) },
 		func(m *Model) { m.Update(key("tab")) },

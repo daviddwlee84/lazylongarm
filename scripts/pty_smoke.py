@@ -58,6 +58,7 @@ case "$1 $2" in
       *) echo "unexpected longarm $*" >&2; exit 2;;
     esac;;
   logs*) printf 'hello from the job\nsecond line\n';;
+  "forward --list") cat "$F/forward-list.txt";;
   *) echo "unexpected longarm $*" >&2; exit 2;;
 esac
 """
@@ -235,6 +236,11 @@ def dashboard(env):
     t.send("3")
     t.wait("longarm-hub.service active")
     t.wait("longarm doctor")
+    t.send("4")
+    t.wait("Forwards")
+    t.wait("db-box:5432")
+    t.wait("longarm forward --bg worker-1 3000 3000")
+    assert "S save as profile" in t.text(), t.text()
     t.send("q")
     code = t.exit_code()
     assert code == 0, f"dashboard exit {code}"
