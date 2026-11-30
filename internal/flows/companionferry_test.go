@@ -3,6 +3,7 @@ package flows
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -211,5 +212,131 @@ func TestCompanionFerrySetupUpgradesOutdated(t *testing.T) {
 	}
 	if skip, _ := p.Steps[0].Check(context.Background(), plan.NewEnv()); skip {
 		t.Fatal("outdated ferry skipped")
+	}
+}
+
+// fakeInstalls answers install commands: the remote install fails with
+// remoteErr, the local wheel build "builds" a file, and remote installs
+// from stdin are recorded.
+type fakeInstalls struct {
+	t         *testing.T
+	remoteErr error
+	pushed    map[string][]byte // script name -> stdin
+	calls     []string
+}
+
+func (f *fakeInstalls) run(_ context.Context, _ *plan.Env, r connection.Request) (connection.Result, error) {
+	switch {
+	case r.Script == companion.FerryInstallScript:
+		f.calls = append(f.calls, "remote-ferry")
+		return connection.Result{}, f.remoteErr
+	case r.Script == companion.BaiduPCSInstallScript && len(r.Stdin) == 0:
+		f.calls = append(f.calls, "remote-baidupcs")
+		return connection.Result{}, f.remoteErr
+	case r.Script == companion.FerryWheelBuildScript:
+		f.calls = append(f.calls, "build-"+r.Args[0])
+		if r.Host != "" {
+			f.t.Fatalf("wheel built on %s", r.Host)
+		}
+		p := r.Args[3] + "/dist/ferry-0.2.0-py3-none-any.whl"
+		if err := os.MkdirAll(r.Args[3]+"/dist", 0o755); err != nil {
+			return connection.Result{}, err
+		}
+		if err := os.WriteFile(p, []byte("wheel"), 0o644); err != nil {
+			return connection.Result{}, err
+		}
+		return connection.Result{Stdout: []byte("wheel=" + p + "\n")}, nil
+	case r.Script == companion.FerryWheelInstallScript:
+		f.calls = append(f.calls, "push-ferry:"+r.Host+":"+r.Args[0])
+		f.pushed["ferry"] = r.Stdin
+	case r.Script == companion.BaiduPCSInstallScript:
+		f.calls = append(f.calls, "push-baidupcs:"+r.Host+":"+r.Args[0])
+		f.pushed["baidupcs"] = r.Stdin
+	default:
+		f.t.Fatalf("unexpected command %q", r.Script)
+	}
+	return connection.Result{}, nil
+}
+
+func runFerrySetup(t *testing.T, req FerrySetupRequest, current companion.FerryState, fi *fakeInstalls) error {
+	t.Helper()
+	f := ubuntu()
+	f.Host, f.Has["curl"] = req.Host, true
+	deps := FerryDeps{
+		State: func(context.Context, *plan.Env, string) (companion.FerryState, error) { return current, nil },
+		Run:   fi.run,
+		Fetch: func(_ context.Context, url string) ([]byte, error) {
+			fi.calls = append(fi.calls, "fetch")
+			return []byte("zip:" + url), nil
+		},
+	}
+	p, err := BuildCompanionFerrySetup(req, f, current, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Run just the install steps: the fake state never changes, so verify
+	// and the checks are not what these tests look at.
+	env := plan.NewEnv()
+	for _, s := range p.Steps {
+		if strings.HasPrefix(s.ID, "install-") {
+			if err := s.Apply(context.Background(), env); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func TestCompanionFerrySetupCopiesFromHereWhenTheRemoteInstallFails(t *testing.T) {
+	old := companion.FerryState{Ferry: "/x/ferry", Version: "0.1.0", UV: "/x/uv"}
+	fi := &fakeInstalls{t: t, remoteErr: &connection.CommandError{ExitCode: 2, Stderr: "fatal: unable to access 'https://github.com/...': Empty reply from server"}, pushed: map[string][]byte{}}
+	if err := runFerrySetup(t, FerrySetupRequest{Host: "worker-1"}, old, fi); err != nil {
+		t.Fatal(err)
+	}
+	want := "remote-ferry,build-git,push-ferry:worker-1:ferry-0.2.0-py3-none-any.whl,remote-baidupcs,fetch,push-baidupcs:worker-1:-"
+	if got := strings.Join(fi.calls, ","); got != want {
+		t.Fatalf("calls %s\nwant  %s", got, want)
+	}
+	if string(fi.pushed["ferry"]) != "wheel" || !strings.HasPrefix(string(fi.pushed["baidupcs"]), "zip:https://github.com/qjfoidnh/BaiduPCS-Go/releases/download/") {
+		t.Fatalf("pushed %q", fi.pushed)
+	}
+
+	// An SSH failure (exit 255) is not worth copying over the same SSH.
+	fi = &fakeInstalls{t: t, remoteErr: &connection.CommandError{ExitCode: 255}, pushed: map[string][]byte{}}
+	if err := runFerrySetup(t, FerrySetupRequest{Host: "worker-1"}, old, fi); err == nil || strings.Join(fi.calls, ",") != "remote-ferry" {
+		t.Fatalf("%v %v", err, fi.calls)
+	}
+}
+
+func TestCompanionFerrySetupPush(t *testing.T) {
+	fi := &fakeInstalls{t: t, pushed: map[string][]byte{}}
+	if err := runFerrySetup(t, FerrySetupRequest{Host: "worker-1", Push: true}, companion.FerryState{UV: "/x/uv"}, fi); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(fi.calls, ","); got != "build-git,push-ferry:worker-1:ferry-0.2.0-py3-none-any.whl,fetch,push-baidupcs:worker-1:-" {
+		t.Fatalf("calls %s", got)
+	}
+	f := ubuntu()
+	p, err := BuildCompanionFerrySetup(FerrySetupRequest{Host: "worker-1", Push: true}, f, companion.FerryState{UV: "/x/uv"}, FerryDeps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	js, _ := json.Marshal(p.JSON())
+	for _, s := range []string{"into a wheel here", "uv tool install --reinstall --offline", "download " + companion.BaiduPCSURL(companion.BaiduPCSVersion, "BaiduPCS-Go-"+companion.BaiduPCSVersion+"-linux-amd64") + " here"} {
+		if !strings.Contains(string(js), s) {
+			t.Errorf("plan lacks %q: %s", s, js)
+		}
+	}
+	for _, c := range []struct {
+		req   FerrySetupRequest
+		state companion.FerryState
+		want  string
+	}{
+		{FerrySetupRequest{Push: true}, companion.FerryState{UV: "/x/uv"}, "same machine"},
+		{FerrySetupRequest{Host: "worker-1", Push: true}, companion.FerryState{}, "has no uv"},
+	} {
+		if _, err := BuildCompanionFerrySetup(c.req, f, c.state, FerryDeps{}); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%+v: %v", c.req, err)
+		}
 	}
 }

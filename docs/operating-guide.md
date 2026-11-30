@@ -493,6 +493,18 @@ lazylongarm checks only *whether* a backend is signed in, never which account,
 and records the ferry version and signed-in backend names on the target.
 `--no-login` skips the logins and says what to run.
 
+A machine that cannot reach GitHub still gets set up: when the install there
+fails, lazylongarm builds the same pinned ferry into a wheel on the machine it
+runs on (`git clone` + `uv build`; ferry has no dependencies) or downloads the
+BaiduPCS-Go archive there, and installs it over the existing SSH session with
+`uv tool install --offline`. Nothing is downloaded on the remote machine, so
+uv and a Python 3.11+ must already be on it. `--push` skips the attempt on the
+remote machine (useful where GitHub is reachable only some of the time).
+
+```sh
+lazylongarm companion ferry setup worker-3 --push
+```
+
 `pair <sender>:<path> <receiver>:<path>` checks that both machines run the
 same ferry (at least 0.2.0) and have the relay's backend signed in, then writes **one** job file,
 `~/.config/ferry/jobs/<name>.toml`, on both (ferry's own wizard uses the same

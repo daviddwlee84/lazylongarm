@@ -2,9 +2,14 @@ package flows
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +26,117 @@ import (
 type FerryDeps struct {
 	Config *config.Config
 	State  func(ctx context.Context, env *plan.Env, host string) (companion.FerryState, error)
+	// Run executes install commands (nil: env.Run) and Fetch downloads a
+	// file on this machine (nil: HTTPS GET): test seams for the installs
+	// that fall back to copying from here.
+	Run   func(ctx context.Context, env *plan.Env, req connection.Request) (connection.Result, error)
+	Fetch func(ctx context.Context, url string) ([]byte, error)
+}
+
+func (d *FerryDeps) run(ctx context.Context, env *plan.Env, req connection.Request) (connection.Result, error) {
+	if d.Run == nil {
+		return env.Run(ctx, req)
+	}
+	return d.Run(ctx, env, req)
+}
+
+func (d *FerryDeps) fetch(ctx context.Context, url string) ([]byte, error) {
+	if d.Fetch != nil {
+		return d.Fetch(ctx, url)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET %s: %s", url, resp.Status)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, 256<<20))
+}
+
+// remoteFailed reports whether err is the remote command itself failing (a
+// download it could not make, or one that stalled), not the SSH session:
+// only then is copying from this machine worth a try.
+func remoteFailed(err error) bool {
+	var stall *connection.StallError
+	if errors.As(err, &stall) {
+		return true
+	}
+	var ce *connection.CommandError
+	return errors.As(err, &ce) && ce.ExitCode != 255
+}
+
+// pushFerry builds spec into a wheel on this machine and installs it on host
+// over SSH with uv --offline.
+func (d *FerryDeps) pushFerry(ctx context.Context, env *plan.Env, host, spec string) error {
+	isDir := func(p string) bool { st, err := os.Stat(p); return err == nil && st.IsDir() }
+	isFile := func(p string) bool { st, err := os.Stat(p); return err == nil && st.Mode().IsRegular() }
+	mode, src, rev, ok := companion.FerryWheelSource(spec, isDir, isFile)
+	if !ok {
+		return fmt.Errorf("cannot build %s into a wheel here (use a git+https:// source, a project directory or a .whl file)", spec)
+	}
+	tmp, err := os.MkdirTemp("", "lazylongarm-ferry-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	env.Logf("  building ferry here from %s", src)
+	res, err := d.run(ctx, env, connection.Request{Script: companion.FerryWheelBuildScript, Args: []string{mode, src, rev, tmp}, Timeout: 15 * time.Minute, Stall: 5 * time.Minute})
+	if err != nil {
+		return fmt.Errorf("building the wheel here: %w", err)
+	}
+	wheel, err := companion.ParseWheelPath(string(res.Stdout))
+	if err != nil {
+		return err
+	}
+	name := filepath.Base(wheel)
+	if err := companion.ValidWheelName(name); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(wheel)
+	if err != nil {
+		return err
+	}
+	env.Logf("  copying %s (%d KB, sha256 %x) to %s", name, (len(data)+1023)/1024, sha256.Sum256(data), host)
+	_, err = d.run(ctx, env, connection.Request{Host: host, Script: companion.FerryWheelInstallScript, Args: []string{name}, Stdin: data, Timeout: 15 * time.Minute, Stall: 5 * time.Minute})
+	return err
+}
+
+// pushBaiduPCS downloads the release archive on this machine and installs it
+// on host over SSH.
+func (d *FerryDeps) pushBaiduPCS(ctx context.Context, env *plan.Env, host, url string) error {
+	env.Logf("  downloading %s here", url)
+	data, err := d.fetch(ctx, url)
+	if err != nil {
+		return fmt.Errorf("downloading BaiduPCS-Go here: %w", err)
+	}
+	env.Logf("  copying it (%d KB, sha256 %x) to %s", (len(data)+1023)/1024, sha256.Sum256(data), host)
+	_, err = d.run(ctx, env, connection.Request{Host: host, Script: companion.BaiduPCSInstallScript, Args: []string{"-"}, Stdin: data, Timeout: 15 * time.Minute, Stall: 5 * time.Minute})
+	return err
+}
+
+// installOrPush runs the remote install unless push is set; when the remote
+// command fails on its own (no route to GitHub, say), it copies from here.
+func installOrPush(ctx context.Context, env *plan.Env, host string, push bool, remote, fromHere func() error, what string) error {
+	if push {
+		return fromHere()
+	}
+	err := remote()
+	if err == nil || host == "" || !remoteFailed(err) || ctx.Err() != nil {
+		return err
+	}
+	env.Logf("  %s could not install %s itself; fetching it here and copying it over SSH", host, what)
+	if perr := fromHere(); perr != nil {
+		return plan.WithFix(fmt.Errorf("%w; copying it from here failed too: %v", err, perr), "fix the error above, then rerun with --push to skip the attempt on "+host)
+	}
+	return nil
 }
 
 func (d *FerryDeps) state() func(context.Context, *plan.Env, string) (companion.FerryState, error) {
@@ -57,6 +173,17 @@ func OnHost(host, command string) string {
 
 // ---- companion ferry setup ----
 
+func baiduDisplay(url string, req FerrySetupRequest) string {
+	install := "download " + url + "\ninstall the binary as ~/.local/bin/BaiduPCS-Go"
+	switch {
+	case req.Push:
+		return "download " + url + " here\ncopy it over SSH; install the binary as ~/.local/bin/BaiduPCS-Go"
+	case req.Host != "":
+		return install + "\nif that fails there: download it here and copy it over SSH"
+	}
+	return install
+}
+
 // FerrySetupRequest asks to install ferry and backend CLIs on Host and
 // sign the backends in.
 type FerrySetupRequest struct {
@@ -65,6 +192,10 @@ type FerrySetupRequest struct {
 	Spec     string // uv tool install source; "" = companion.DefaultFerrySpec
 	Backends []string
 	Upgrade  bool // reinstall ferry although it is installed
+	// Push skips installing from the remote machine: ferry is built and
+	// BaiduPCS-Go downloaded here, then installed over SSH. Without it that
+	// happens only after a remote install fails.
+	Push bool
 	// Login adds a step per backend that hands the terminal to the
 	// backend's own login when it is not signed in. It needs Interactive.
 	Login       bool
@@ -101,6 +232,12 @@ func BuildCompanionFerrySetup(req FerrySetupRequest, f *hostprobe.Facts, current
 	baiduAsset := companion.BaiduPCSAsset(companion.BaiduPCSVersion, f.OS, f.Arch)
 	if slices.Contains(req.Backends, companion.BackendBaiduPCS) && !current.Installed(companion.BackendBaiduPCS) && baiduAsset == "" {
 		problems = append(problems, fmt.Sprintf("no BaiduPCS-Go release for %s/%s", dash(f.OS), dash(f.Arch)))
+	}
+	if req.Push && req.Host == "" {
+		problems = append(problems, "--push copies from this machine to another one; this is the same machine")
+	}
+	if req.Push && current.UV == "" && (current.Ferry == "" || req.Upgrade || !companion.VersionAtLeast(current.Version, companion.MinFerryVersion)) {
+		problems = append(problems, f.Where()+" has no uv: --push installs ferry with the uv already there")
 	}
 	if req.Login && !req.Interactive {
 		problems = append(problems, "backend logins need a terminal: run it in a terminal, or pass --no-login and sign in by hand")
@@ -142,16 +279,25 @@ func BuildCompanionFerrySetup(req FerrySetupRequest, f *hostprobe.Facts, current
 	if req.Upgrade || outdated {
 		mode = "upgrade"
 	}
+	display := companion.FerryInstallDisplay(req.Spec, upgrade, current.UV != "")
+	switch {
+	case req.Push:
+		display = companion.FerryPushDisplay(req.Spec, f.Where())
+	case req.Host != "":
+		display += "\nif that fails there (no route to GitHub, say): build it here and copy it over SSH"
+	}
 	p.Steps = append(p.Steps, plan.Step{
 		ID: "install-ferry", Title: title, Idempotent: true,
-		Actions: []plan.Action{{Where: at, Display: companion.FerryInstallDisplay(req.Spec, upgrade, current.UV != "")}},
+		Actions: []plan.Action{{Where: at, Display: display}},
 		Check: func(ctx context.Context, env *plan.Env) (bool, error) {
 			s, err := read(ctx, env, req.Host)
 			return err == nil && s.Ferry != "" && companion.VersionAtLeast(s.Version, companion.MinFerryVersion) && !req.Upgrade, err
 		},
 		Apply: func(ctx context.Context, env *plan.Env) error {
-			_, err := env.Run(ctx, connection.Request{Host: req.Host, Script: companion.FerryInstallScript, Args: []string{req.Spec, mode}, Timeout: 30 * time.Minute, Stall: 10 * time.Minute})
-			return err
+			return installOrPush(ctx, env, req.Host, req.Push, func() error {
+				_, err := deps.run(ctx, env, connection.Request{Host: req.Host, Script: companion.FerryInstallScript, Args: []string{req.Spec, mode}, Timeout: 30 * time.Minute, Stall: 10 * time.Minute})
+				return err
+			}, func() error { return deps.pushFerry(ctx, env, req.Host, req.Spec) }, "ferry")
 		},
 	})
 	if current.Ferry != "" && !upgrade {
@@ -165,14 +311,16 @@ func BuildCompanionFerrySetup(req FerrySetupRequest, f *hostprobe.Facts, current
 			url := companion.BaiduPCSURL(companion.BaiduPCSVersion, baiduAsset)
 			p.Steps = append(p.Steps, plan.Step{
 				ID: "install-baidupcs", Title: "Install BaiduPCS-Go " + companion.BaiduPCSVersion, Idempotent: true,
-				Actions: []plan.Action{{Where: at, Display: "download " + url + "\ninstall the binary as ~/.local/bin/BaiduPCS-Go"}},
+				Actions: []plan.Action{{Where: at, Display: baiduDisplay(url, req)}},
 				Check: func(ctx context.Context, env *plan.Env) (bool, error) {
 					s, err := read(ctx, env, req.Host)
 					return err == nil && s.Installed(companion.BackendBaiduPCS), err
 				},
 				Apply: func(ctx context.Context, env *plan.Env) error {
-					_, err := env.Run(ctx, connection.Request{Host: req.Host, Script: companion.BaiduPCSInstallScript, Args: []string{url}, Timeout: 15 * time.Minute, Stall: 5 * time.Minute})
-					return err
+					return installOrPush(ctx, env, req.Host, req.Push, func() error {
+						_, err := deps.run(ctx, env, connection.Request{Host: req.Host, Script: companion.BaiduPCSInstallScript, Args: []string{url}, Timeout: 15 * time.Minute, Stall: 5 * time.Minute})
+						return err
+					}, func() error { return deps.pushBaiduPCS(ctx, env, req.Host, url) }, "BaiduPCS-Go")
 				},
 			})
 			p.Warnings = append(p.Warnings, "BaiduPCS-Go publishes no checksums: the binary is fetched over HTTPS from its GitHub releases")
