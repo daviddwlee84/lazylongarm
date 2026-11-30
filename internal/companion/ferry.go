@@ -322,6 +322,103 @@ func FerryInstallDisplay(spec string, upgrade, haveUV bool) string {
 	return b.String()
 }
 
+// ---- installing from this machine ----
+//
+// Some fleet machines cannot reach GitHub (or reach it too unreliably for a
+// git clone). ferry is pure Python with no dependencies and BaiduPCS-Go is a
+// static binary, so lazylongarm can fetch them on the machine it runs on and
+// install them over the SSH session it already has.
+
+var wheelName = regexp.MustCompile(`^[A-Za-z0-9_.+-]+\.whl$`)
+
+// FerryWheelSource says how FerryWheelBuildScript gets a wheel for a uv
+// source spec: "git" (url, rev), "dir" (a local project), "wheel" (a local
+// .whl file). ok is false for anything else, such as a PyPI requirement.
+func FerryWheelSource(spec string, isDir, isFile func(string) bool) (mode, src, rev string, ok bool) {
+	switch {
+	case strings.HasPrefix(spec, "git+"):
+		url := strings.TrimPrefix(spec, "git+")
+		url, _, _ = strings.Cut(url, "#")
+		if i := strings.LastIndex(url, "@"); i > 0 && !strings.Contains(url[i+1:], "/") && strings.Contains(url[:i], "/") {
+			url, rev = url[:i], url[i+1:]
+		}
+		return "git", url, rev, url != ""
+	case strings.HasSuffix(spec, ".whl") && isFile(spec):
+		return "wheel", spec, "", true
+	case isDir(spec):
+		return "dir", spec, "", true
+	}
+	return "", "", "", false
+}
+
+// FerryWheelBuildScript runs on this machine: it builds (or copies) a ferry
+// wheel into $4 and prints the wheel's path. $1 = git|dir|wheel, $2 =
+// source, $3 = git revision ("" = default branch).
+const FerryWheelBuildScript = `set -e
+mode=$1 src=$2 rev=$3 out=$4
+case "$mode" in
+git)
+  command -v git >/dev/null 2>&1 || { echo "git is not installed here" >&2; exit 1; }
+  command -v uv >/dev/null 2>&1 || { echo "uv is not installed here" >&2; exit 1; }
+  git clone -q "$src" "$out/src"
+  if [ -n "$rev" ]; then git -C "$out/src" checkout -q "$rev"; fi
+  echo "built from $src at $(git -C "$out/src" rev-parse HEAD)"
+  uv build --wheel -q --out-dir "$out/dist" "$out/src" ;;
+dir)
+  command -v uv >/dev/null 2>&1 || { echo "uv is not installed here" >&2; exit 1; }
+  uv build --wheel -q --out-dir "$out/dist" "$src" ;;
+wheel)
+  mkdir -p "$out/dist" && cp "$src" "$out/dist/" ;;
+*)
+  echo "unknown wheel source $mode" >&2; exit 2 ;;
+esac
+set -- "$out"/dist/*.whl
+[ -f "$1" ] || { echo "no wheel was built" >&2; exit 1; }
+echo "wheel=$1"
+`
+
+// ParseWheelPath reads the wheel= line FerryWheelBuildScript prints.
+func ParseWheelPath(out string) (string, error) {
+	for line := range strings.SplitSeq(out, "\n") {
+		if p, ok := strings.CutPrefix(strings.TrimSpace(line), "wheel="); ok && wheelName.MatchString(path.Base(p)) {
+			return p, nil
+		}
+	}
+	return "", errors.New("the wheel build printed no wheel path")
+}
+
+// ValidWheelName checks the file name FerryWheelInstallScript gets as $1.
+func ValidWheelName(name string) error {
+	if !wheelName.MatchString(name) {
+		return fmt.Errorf("invalid wheel file name %q", name)
+	}
+	return nil
+}
+
+// FerryWheelInstallScript installs the ferry wheel read from stdin ($1 =
+// its file name) with ` + "`uv tool install --reinstall --offline`" + `: nothing
+// is downloaded on the remote machine, so uv and a Python it accepts must
+// already be there.
+const FerryWheelInstallScript = `set -e
+` + RemotePath + `
+if ! command -v uv >/dev/null 2>&1; then
+  echo "uv is not installed, and it cannot be copied from another OS: install uv there first" >&2
+  exit 3
+fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cat > "$tmp/$1"
+if command -v sha256sum >/dev/null 2>&1; then sha256sum "$tmp/$1" | awk '{print "sha256 " $1}'; fi
+uv tool install --reinstall --offline "$tmp/$1"
+ferry --version
+`
+
+// FerryPushDisplay is the copy-from-here install in words for the Review.
+func FerryPushDisplay(spec, host string) string {
+	return "build " + quoteArg(spec) + " into a wheel here (git clone + uv build)\n" +
+		"copy it to " + host + " over SSH; uv tool install --reinstall --offline <wheel> (downloads nothing there)"
+}
+
 // BaiduPCSAsset is the BaiduPCS-Go release archive name (without .zip) for
 // a probed OS/arch, "" when there is none.
 func BaiduPCSAsset(version, osName, arch string) string {
@@ -344,13 +441,16 @@ func BaiduPCSURL(version, asset string) string {
 
 // BaiduPCSInstallScript downloads $1 (a release .zip URL), extracts the
 // BaiduPCS-Go binary and installs it as ~/.local/bin/BaiduPCS-Go, where
-// ferry looks by default.
+// ferry looks by default. $1 = "-" reads the archive from stdin instead (it
+// was downloaded on the machine lazylongarm runs on).
 const BaiduPCSInstallScript = `set -e
 ` + RemotePath + `
 url=$1
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-if command -v curl >/dev/null 2>&1; then
+if [ "$url" = - ]; then
+  cat > "$tmp/b.zip"
+elif command -v curl >/dev/null 2>&1; then
   curl -fsSL -o "$tmp/b.zip" "$url"
 elif command -v wget >/dev/null 2>&1; then
   wget -qO "$tmp/b.zip" "$url"

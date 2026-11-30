@@ -47,9 +47,9 @@ reads, stores or copies backend credentials.`,
 }
 
 type ferrySetupFlags struct {
-	all, upgrade, noLogin bool
-	backends              []string
-	apply                 applyOptions
+	all, upgrade, noLogin, push bool
+	backends                    []string
+	apply                       applyOptions
 }
 
 func companionFerrySetupCommand(o *options) *cobra.Command {
@@ -68,10 +68,18 @@ releases; rclone and gh must come from the system's package manager.
 A backend that is not signed in gets its own login in your terminal (ssh -tt):
 BaiduPCS-Go login, rclone config or gh auth login. lazylongarm only checks
 whether a backend is signed in (never which account) and records the backend
-names on the target. --no-login skips the logins and tells you what to run.`,
+names on the target. --no-login skips the logins and tells you what to run.
+
+A machine that cannot reach GitHub gets ferry and BaiduPCS-Go from here: when
+the install there fails, lazylongarm builds the pinned ferry into a wheel on
+this machine (git clone + uv build) or downloads the BaiduPCS-Go archive, and
+installs it over SSH (uv tool install --offline: nothing is downloaded there,
+so uv and a Python 3.11+ must already be on it). --push skips the attempt on
+the remote machine.`,
 		Example: `  lazylongarm companion ferry setup worker-1 worker-2
   lazylongarm companion ferry setup --all --backend rclone
-  lazylongarm companion ferry setup worker-1 --upgrade --dry-run`,
+  lazylongarm companion ferry setup worker-1 --upgrade --dry-run
+  lazylongarm companion ferry setup worker-1 --push`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := o.load(); err != nil {
 				return err
@@ -101,7 +109,7 @@ names on the target. --no-login skips the logins and tells you what to run.`,
 				}
 				req := flows.FerrySetupRequest{
 					Host: t.SSHHost, Name: t.Name, Spec: o.cfg.Companions.Ferry.Install, Backends: backends,
-					Upgrade: f.upgrade, Interactive: o.interactive(cmd),
+					Upgrade: f.upgrade, Push: f.push, Interactive: o.interactive(cmd),
 				}
 				req.Login = !f.noLogin && req.Interactive
 				p, err := flows.BuildCompanionFerrySetup(req, facts, state, flows.FerryDeps{Config: o.cfg})
@@ -133,6 +141,7 @@ names on the target. --no-login skips the logins and tells you what to run.`,
 	fl.StringSliceVar(&f.backends, "backend", nil, "backend CLIs to set up: baidupcs, rclone, gh (repeatable; default: config [companions.ferry] backends, else baidupcs)")
 	fl.BoolVar(&f.upgrade, "upgrade", false, "reinstall ferry from its source although it is installed")
 	fl.BoolVar(&f.noLogin, "no-login", false, "do not run backend logins; print what to run instead")
+	fl.BoolVar(&f.push, "push", false, "build ferry and download BaiduPCS-Go here, then install them over SSH (machines without GitHub access)")
 	f.apply.bind(c)
 	c.ValidArgsFunction = o.completeMachines(false)
 	_ = c.RegisterFlagCompletionFunc("backend", cobra.FixedCompletions(companion.FerryBackends, cobra.ShellCompDirectiveNoFileComp))

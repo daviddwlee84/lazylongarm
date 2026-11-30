@@ -1,6 +1,9 @@
 package companion
 
 import (
+	"archive/zip"
+	"bytes"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -214,5 +217,101 @@ options = { root = "/home/u/.cache/ferry/run42/landing" }
 	}
 	if s, _ := ParseFerryState("ferry=/f\nrsync=/usr/bin/rsync\ndone=yes\n"); !s.Installed(BackendRsync) || !s.SignedIn(BackendRsync) {
 		t.Fatalf("%+v", s)
+	}
+}
+
+func TestFerryWheelSource(t *testing.T) {
+	no := func(string) bool { return false }
+	yes := func(string) bool { return true }
+	for _, c := range []struct {
+		spec, mode, src, rev string
+		dir, file            func(string) bool
+		ok                   bool
+	}{
+		{DefaultFerrySpec, "git", "https://github.com/daviddwlee84/ferry", "f8e5ccc2934ce34ba73725dc3b614d9c40b64368", no, no, true},
+		{"git+https://example.com/x/ferry", "git", "https://example.com/x/ferry", "", no, no, true},
+		{"git+ssh://git@example.com/x/ferry.git@v1#egg=ferry", "git", "ssh://git@example.com/x/ferry.git", "v1", no, no, true},
+		{"git+ssh://git@example.com/x/ferry.git", "git", "ssh://git@example.com/x/ferry.git", "", no, no, true},
+		{"/src/ferry-0.2.0-py3-none-any.whl", "wheel", "/src/ferry-0.2.0-py3-none-any.whl", "", no, yes, true},
+		{"/src/ferry", "dir", "/src/ferry", "", yes, no, true},
+		{"ferry==0.2.0", "", "", "", no, no, false},
+	} {
+		mode, src, rev, ok := FerryWheelSource(c.spec, c.dir, c.file)
+		if mode != c.mode || src != c.src || rev != c.rev || ok != c.ok {
+			t.Errorf("%s: %s %s %s %v", c.spec, mode, src, rev, ok)
+		}
+	}
+	if p, err := ParseWheelPath("built from x\nwheel=/tmp/a/dist/ferry-0.2.0-py3-none-any.whl\n"); err != nil || p != "/tmp/a/dist/ferry-0.2.0-py3-none-any.whl" {
+		t.Error(p, err)
+	}
+	if _, err := ParseWheelPath("wheel=/tmp/x;rm -rf.whl\n"); err == nil {
+		t.Error("odd wheel name accepted")
+	}
+}
+
+func TestWheelBuildAndInstallScriptsRunLocally(t *testing.T) {
+	dir := t.TempDir()
+	src := dir + "/ferry-0.2.0-py3-none-any.whl"
+	if err := os.WriteFile(src, []byte("wheel bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("/bin/sh", "-c", FerryWheelBuildScript, "sh", "wheel", src, "", dir+"/out").CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if p, err := ParseWheelPath(string(out)); err != nil || p != dir+"/out/dist/ferry-0.2.0-py3-none-any.whl" {
+		t.Fatalf("%q %v", out, err)
+	}
+
+	// A fake uv and ferry in ~/.local/bin: uv records what it installs.
+	home := dir + "/home"
+	bin := home + "/.local/bin"
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeExec(t, bin+"/uv", "#!/bin/sh\necho \"$@\" > \"$HOME/uv.args\"\ncat \"$5\" > \"$HOME/got.whl\"\n")
+	writeExec(t, bin+"/ferry", "#!/bin/sh\necho ferry 0.2.0\n")
+	cmd := exec.Command("/bin/sh", "-c", FerryWheelInstallScript, "sh", "ferry-0.2.0-py3-none-any.whl")
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	cmd.Stdin = strings.NewReader("wheel bytes")
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "ferry 0.2.0") {
+		t.Fatalf("%v %s", err, out)
+	}
+	args, _ := os.ReadFile(home + "/uv.args")
+	got, _ := os.ReadFile(home + "/got.whl")
+	if !strings.HasPrefix(string(args), "tool install --reinstall --offline ") || !strings.HasSuffix(strings.TrimSpace(string(args)), "/ferry-0.2.0-py3-none-any.whl") || string(got) != "wheel bytes" {
+		t.Fatalf("uv %q got %q", args, got)
+	}
+}
+
+func TestBaiduPCSInstallScriptFromStdin(t *testing.T) {
+	if _, err := exec.LookPath("unzip"); err != nil {
+		if _, err := exec.LookPath("python3"); err != nil {
+			t.Skip("no unzip or python3")
+		}
+	}
+	var zb bytes.Buffer
+	zw := zip.NewWriter(&zb)
+	w, _ := zw.CreateHeader(&zip.FileHeader{Name: "BaiduPCS-Go-v4.0.2-linux-amd64/BaiduPCS-Go", Method: zip.Deflate})
+	_, _ = w.Write([]byte("#!/bin/sh\necho BaiduPCS-Go version v4.0.2\n"))
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	cmd := exec.Command("/bin/sh", "-c", BaiduPCSInstallScript, "sh", "-")
+	cmd.Env = append(os.Environ(), "HOME="+home)
+	cmd.Stdin = &zb
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "v4.0.2") {
+		t.Fatalf("%v %s", err, out)
+	}
+	if st, err := os.Stat(home + "/.local/bin/BaiduPCS-Go"); err != nil || st.Mode()&0o111 == 0 {
+		t.Fatal(st, err)
+	}
+}
+
+func writeExec(t *testing.T, p, body string) {
+	t.Helper()
+	if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.7.2 — 2026-11-30
+
+- `companion ferry setup` works on machines that cannot reach GitHub: when the
+  install there fails, ferry is built into a wheel on this machine (`git
+  clone` + `uv build` of the pinned source) and BaiduPCS-Go is downloaded
+  here, then both are installed over SSH (`uv tool install --offline`, so the
+  remote machine downloads nothing; it needs uv and Python 3.11+). `--push`
+  skips the attempt on the remote machine. The log shows the wheel's sha256.
+
 ## v0.7.1 — 2026-11-27
 
 - `companion ferry setup` installs a pinned ferry (the 0.2.0 release commit;
