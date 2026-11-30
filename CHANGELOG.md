@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.8.0 — 2026-11-30
 
 - `forward start|ls|up|down|rm|open`: forward a worker port to this machine
   over `longarm forward --bg`, after checks (worker online, with a "did you
