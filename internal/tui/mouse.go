@@ -227,6 +227,10 @@ func (m *Model) yank() tea.Cmd {
 		if u := m.PanelURL(); u != "" {
 			return m.copyText("the panel URL", u)
 		}
+	case tabPorts:
+		if r, ok := m.selectedFwd(); ok {
+			return m.copyText("the URL of "+r.Label(), r.URL)
+		}
 	}
 	lines, _ := m.detailContent(1 << 16)
 	if m.tab == tabHub && m.hub != nil {

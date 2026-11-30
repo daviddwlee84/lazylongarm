@@ -171,6 +171,8 @@ back with `longarm admin revoke <worker>-client`.
 | `companion dotfiles [machine…] \| --all` | bootstrap (or `--update`) chezmoi dotfiles on fleet machines |
 | `companion ferry setup [machine…] \| --all` | install [ferry](https://github.com/daviddwlee84/ferry) and a backend CLI (BaiduPCS-Go, rclone, gh); the backend's own login runs in your terminal; machines without GitHub access get them copied from here (`--push`) |
 | `companion ferry pair SENDER:PATH RECEIVER:PATH` | write the same ferry job on both machines (same ferry version required), so bulk data goes through a cloud relay, or rsync on a direct route, instead of the hub's relay |
+| `forward start [WORKER [HOST:]PORT [LOCAL]] [--save NAME] [--open]` | forward a worker port to this machine after checks (worker online, local port free, something listening there; page title after); bare: a form. `--save` keeps it as a named profile |
+| `forward ls` / `up [NAME…]` / `down NAME\|PORT…\|--all` / `rm NAME…` / `open NAME\|PORT` | saved profiles merged with running forwards; reopen every saved one; stop; forget; open in the browser |
 | `status [--doctor]` | configured hubs, local client, `longarm doctor` |
 | `skill sync` | Longarm's skill into `~/.agents/skills` + Claude symlinks; lazylongarm stub skill |
 | `settings show \| path` | effective configuration and paths |
@@ -185,7 +187,7 @@ stderr), `--color auto|always|never`. Exit codes: 0 ok, 1 failure, 2 usage,
 
 | Path | Content |
 |---|---|
-| `$XDG_CONFIG_HOME/lazylongarm/config.toml` | hubs, managed targets and `[companions]` settings (no secrets) |
+| `$XDG_CONFIG_HOME/lazylongarm/config.toml` | hubs, managed targets, `[companions]` settings and `[[forwards]]` profiles (no secrets) |
 | `$XDG_STATE_HOME/lazylongarm/ops/*.json` | per-operation journals (step statuses only) |
 | `$XDG_CACHE_HOME/lazylongarm/releases/<tag>/` | verified Longarm release binaries |
 

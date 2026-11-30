@@ -38,6 +38,8 @@ plan.
 | Preview a dotfiles bootstrap / update | `lazylongarm companion dotfiles <machine>… \| --all [--repo R] [--bundle B] [--answers defaults\|<preset>] [--update] --dry-run --json` (default `ask` needs the user's terminal) |
 | Preview installing ferry + a backend CLI (bulk transfers through a cloud relay) | `lazylongarm companion ferry setup <machine>… [--backend baidupcs\|rclone\|gh] --no-login --dry-run --json` (logins need the user's terminal; `--push` builds ferry here and copies it over SSH for machines that cannot reach GitHub, which also happens automatically when the remote install fails) |
 | Preview a ferry job on a sender and a receiver (when `longarm cp` refuses a large relayed copy, exit 75) | `lazylongarm companion ferry pair <sender>:<path> <receiver>:<path> [--via baidupcs\|rclone\|ghrelease\|rsync] [--name N] --dry-run --json` (both sides need the same ferry: `setup <a> <b> --upgrade`; rsync only on a direct route) |
+| Forward a worker port to this machine (checks first: worker online, local port free, something listening) | `lazylongarm forward start <worker> <[host:]port> [local-port] --dry-run --json`, then without `--dry-run`; it prints the URL. Add `--save <name>` only for a long-lived service the user wants kept |
+| Forwards: saved profiles and running ones | `lazylongarm forward ls --json`; reopen saved ones `forward up --json`; stop `forward down <name\|port> --json` |
 | Effective config and paths | `lazylongarm settings show` |
 
 Errors are a JSON envelope on stderr: `{"error":{"code","message","fix"?,"step"?}}`.

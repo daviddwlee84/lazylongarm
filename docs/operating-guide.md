@@ -320,9 +320,10 @@ half may already be gone) and refuses workers without the label.
 
 | Tab | Shows | Actions |
 |---|---|---|
-| 1 Fleet | hub registry merged with managed targets: state, CPU, memory; details add path (relay/direct), labels, last seen. Revoked workers are hidden (`t` shows them) | `n` run a job on it (`job run`) · `a` add worker · `C` add a Colab worker · `P` add peer · `x`/Enter run `uname -a` · `s` `longarm ssh` · `R` register in hc/herdr · `D` dotfiles · `A` approve a pending node (admins) · `X` revoke (confirm; a Colab worker: `worker colab rm`, which also stops its VM) |
+| 1 Fleet | hub registry merged with managed targets: state, CPU, memory; details add path (relay/direct), labels, last seen. Revoked workers are hidden (`t` shows them) | `n` run a job on it (`job run`) · `f` forward one of its ports (then the Ports tab) · `a` add worker · `C` add a Colab worker · `P` add peer · `x`/Enter run `uname -a` · `s` `longarm ssh` · `R` register in hc/herdr · `D` dotfiles · `A` approve a pending node (admins) · `X` revoke (confirm; a Colab worker: `worker colab rm`, which also stops its VM) |
 | 2 Jobs | active jobs (and the last 30 min; `t` shows all) with a live log tail that follows new output until you scroll up; a multi-line command (a `bash -lc` script) is one row, shown in full above the log | `n` run a job (`job run`, worker `auto`) · `f` follow log (`longarm logs -f`) · `K` kill (confirm, `--if-created-at`) |
 | 3 Hub | hub profile, `hub status` checks (incl. panel logins), `longarm doctor` | `S` hub setup · `p` panel (tunnel on/off, or the tailnet/public URL) · `U` panel login · `A` panel access |
+| 4 Ports | saved forward profiles merged with the forwards the longarm daemon runs (`up`, `down`, `ad-hoc`, `conflict`); details add the page title and the equivalent commands | `o`/Enter open in the browser · `u` start · `d` stop · `S` save an ad-hoc forward as a profile · `a` new forward (the `forward start` form) · `U` start every saved one · `X` delete a profile (confirm) |
 
 The hub keeps revoked workers' records for good (they feed its revocation
 list), so there is nothing to delete; Fleet and `worker ls` hide them, like
@@ -331,9 +332,9 @@ list), so there is nothing to delete; Fleet and `worker ls` hide them, like
 After `n`, the form returns to the Jobs tab with the new job selected (`exec`
 mode runs in the handed-over terminal and creates no job).
 
-Global: `1 2 3`/←→/h l tabs · ↑↓/j k select · `gg`/`G` · Tab focus the right
-pane (j/k, PgUp/PgDn scroll it) · `y` copy the job log, the details or the open
-panel URL · `r` refresh (auto every 5 s; `[tui] refresh_seconds`) · `M` mouse
+Global: `1`–`4`/←→/h l tabs · ↑↓/j k select · `gg`/`G` · Tab focus the right
+pane (j/k, PgUp/PgDn scroll it) · `y` copy the job log, the details, the open
+panel URL or a forward's URL · `r` refresh (auto every 5 s; `[tui] refresh_seconds`) · `M` mouse
 on/off · `?` help · `q` quit. A failed refresh keeps the last rows and marks
 them stale in the header.
 
@@ -349,6 +350,58 @@ the mouse for the session and `[tui] mouse = false` makes that the default.
 Colors follow `--color auto|always|never` (`NO_COLOR` is honored in auto);
 without color, focus and state stay visible through markers (`▌`, `›`, `●/○`,
 `[x]`, bracketed buttons).
+
+## Port forwards
+
+`lazylongarm forward` wraps `longarm forward --bg`: the forward runs in the
+longarm daemon (it outlives the terminal, not a daemon restart) and carries
+`127.0.0.1:<local>` here to `<port>` on the worker's 127.0.0.1, or to
+`host:port` as the worker sees it.
+
+```sh
+lazylongarm forward start worker-1 3000                    # http://127.0.0.1:3000/
+lazylongarm forward start worker-1 3000 13000 --save grafana --path /login --open
+lazylongarm forward ls
+lazylongarm forward down grafana        # profile name or local port; --all stops every forward
+lazylongarm forward up                  # every saved profile (or name some)
+lazylongarm forward rm grafana          # forget it (stops it unless --keep-running)
+```
+
+Before starting, three checks run: the worker is online (a near miss such as
+`Worker 1` for `worker_1` gets a "did you mean"), the local port is free, and
+something listens on the worker's port. The last one is a TCP connect from the
+worker (`nc`, else bash's `/dev/tcp`), plus `lsof`/`ss` for the process name
+where the worker's account can see it; nothing listening is only a warning, the
+forward still starts. A forward already running for the same worker and port
+is left alone, so `start` and `up` are safe to rerun. After starting, a GET of
+the URL reports the HTTP status and page title (fine to fail for non-HTTP
+services).
+
+The local port is always passed explicitly: `longarm forward` without one
+silently picks a random port when the remote port's number is taken here.
+
+**Ad-hoc or saved.** A forward started without `--save` is ad-hoc: nothing is
+written, and `forward ls` shows it as `worker:port`. Long-lived services get a
+profile, kept in the config next to the hubs:
+
+```toml
+[[forwards]]
+name = "grafana"
+worker = "worker-1"
+remote = "3000"      # [host:]port on the worker
+local = 13000        # optional; default: the remote port
+path = "/login"      # optional; what `open` and the dashboard open
+hub = "hub-1"        # optional; default: the default hub
+```
+
+You can edit this table by hand; lazylongarm rewrites the file when it saves a
+profile, which keeps unknown keys but not comments. `forward up` reopens every
+profile, for example after a reboot. Two profiles cannot share a local port.
+
+`forward ls` states: `up` (a profile, running), `down` (a profile, stopped),
+`ad-hoc` (running, no profile), `conflict` (the profile's local port is held by
+another forward or program). `--json` is available for `ls`, `start` (with
+`--dry-run`: the checks and the exact `longarm` arguments), `up`, `down` and `rm`.
 
 ## Companions
 

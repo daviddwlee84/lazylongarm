@@ -313,6 +313,10 @@ func (m *Model) tabLabel(i int) string {
 			}
 		}
 		return fmt.Sprintf(" %d %s (%d active) ", i+1, n, active)
+	case tabPorts:
+		if up := m.fwdRunning(); up > 0 {
+			return fmt.Sprintf(" %d %s (%d up) ", i+1, n, up)
+		}
 	}
 	return fmt.Sprintf(" %d %s ", i+1, n)
 }
@@ -416,6 +420,8 @@ func (m *Model) detailTitle() string {
 		return "Job · log tail"
 	case tabHub:
 		return "Checks"
+	case tabPorts:
+		return "Forward"
 	}
 	return "Details"
 }
@@ -426,6 +432,8 @@ func (m *Model) listContent(l layout) (string, []string) {
 	in := l.list.Inner()
 	key := func(k string) string { return t.Key.Render(k) }
 	switch m.tab {
+	case tabPorts:
+		return m.portsList(l)
 	case tabHub:
 		if m.hub == nil {
 			return "Hub", []string{
@@ -625,6 +633,8 @@ func (p painter) fill(row string, w int) string {
 func (m *Model) detailContent(w int) ([]string, int) {
 	t := m.th
 	switch m.tab {
+	case tabPorts:
+		return m.portsDetail(), 0
 	case tabFleet:
 		r, ok := m.selectedRow()
 		if !ok {

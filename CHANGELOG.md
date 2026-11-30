@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- `forward start|ls|up|down|rm|open`: forward a worker port to this machine
+  over `longarm forward --bg`, after checks (worker online, with a "did you
+  mean" for near-miss names; local port free; something listening on the
+  worker, with its process name where visible) and with the page title
+  afterwards. `--save NAME` keeps a long-lived service as a `[[forwards]]`
+  profile; `forward up` reopens every profile. The local port is always
+  explicit (`longarm forward` falls back to a random port when it is taken).
+- Dashboard: a Ports tab (4) with saved and running forwards: open in the
+  browser, start, stop, save an ad-hoc forward, add one, start every saved
+  one, delete a profile. `f` on a Fleet worker opens the forward form.
+
 ## v0.7.2 — 2026-11-30
 
 - `companion ferry setup` works on machines that cannot reach GitHub: when the
