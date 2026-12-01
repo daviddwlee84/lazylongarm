@@ -434,12 +434,22 @@ type toolDoneMsg struct {
 
 // runTool hands the terminal to the same Cobra command used standalone.
 func (m *Model) runTool(label string, args ...string) tea.Cmd {
+	return m.startTool(label, false, args)
+}
+
+// runEditor is runTool for a command that hands over to $EDITOR: no "press
+// a key" pause when it succeeds, the editor itself was the screen.
+func (m *Model) runEditor(label string, args ...string) tea.Cmd {
+	return m.startTool(label, true, args)
+}
+
+func (m *Model) startTool(label string, quiet bool, args []string) tea.Cmd {
 	if m.toolBusy || m.opts.RunCommand == nil {
 		return nil
 	}
 	m.toolBusy = true
 	m.setStatus("pending", label+"…")
-	task := &terminalTask{ctx: m.opts.Ctx, args: args, run: m.opts.RunCommand}
+	task := &terminalTask{ctx: m.opts.Ctx, args: args, run: m.opts.RunCommand, quiet: quiet}
 	return tea.Exec(task, func(err error) tea.Msg { return toolDoneMsg{label: label, err: err} })
 }
 
@@ -505,6 +515,7 @@ type terminalTask struct {
 	run         func(context.Context, []string, io.Reader, io.Writer, io.Writer) error
 	in          io.Reader
 	out, errOut io.Writer
+	quiet       bool // no pause after a success
 }
 
 func (t *terminalTask) SetStdin(in io.Reader)   { t.in = in }
@@ -514,6 +525,9 @@ func (t *terminalTask) Run() error {
 	err := t.run(t.ctx, t.args, t.in, t.out, t.errOut)
 	if errors.Is(err, wizard.ErrCanceled) || errors.Is(err, context.Canceled) {
 		return err
+	}
+	if err == nil && t.quiet {
+		return nil
 	}
 	label := "Finished"
 	if err != nil {

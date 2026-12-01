@@ -91,3 +91,42 @@ func TestForwardsRoundTripAndUpsert(t *testing.T) {
 		t.Fatal(loaded.UnknownKeys())
 	}
 }
+
+func TestReplaceForward(t *testing.T) {
+	c := &Config{}
+	c.UpsertForward(Forward{Name: "b", Worker: "w", Remote: "1", CreatedAt: "t0"})
+	c.UpsertForward(Forward{Name: "c", Worker: "w", Remote: "2"})
+	if !c.ReplaceForward("b", Forward{Name: "z", Worker: "w", Remote: "3"}) {
+		t.Fatal("not replaced")
+	}
+	if c.Forwards[0].Name != "c" || c.Forwards[1].Name != "z" || c.Forwards[1].CreatedAt != "t0" {
+		t.Fatalf("%+v", c.Forwards)
+	}
+	if c.ReplaceForward("b", Forward{Name: "y"}) {
+		t.Fatal("replaced a missing one")
+	}
+	c.ReplaceForward("z", Forward{Name: "c", Worker: "w", Remote: "3"})
+	if err := c.Validate(); err == nil {
+		t.Fatal("a rename onto an existing name passed validation")
+	}
+}
+
+func TestCheckAndWriteRaw(t *testing.T) {
+	path := t.TempDir() + "/config.toml"
+	if _, err := Check([]byte("[[forwards]]\nname = \"Bad\"\n")); err == nil {
+		t.Fatal("bad name passed")
+	}
+	unknown, err := Check([]byte("future = 1\n"))
+	if err != nil || len(unknown) != 1 {
+		t.Fatalf("unknown keys: %v %v", unknown, err)
+	}
+	if err := WriteRaw(path, nil, []byte("# hi\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteRaw(path, nil, []byte("# again\n")); err != ErrChangedOnDisk {
+		t.Fatalf("expected conflict, got %v", err)
+	}
+	if err := WriteRaw(path, []byte("# hi\n"), []byte("# again\n")); err != nil {
+		t.Fatal(err)
+	}
+}

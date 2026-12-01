@@ -39,11 +39,12 @@ daemon restarts). Long-lived services can be saved as named profiles
   lazylongarm forward ls
   lazylongarm forward up                                  # every saved profile
   lazylongarm forward down grafana                        # or a local port, or --all
+  lazylongarm forward edit grafana --name metrics          # rename; or --local, --path, …
   lazylongarm forward rm grafana`,
 		Args: cobra.ArbitraryArgs,
 		RunE: groupHelp,
 	}
-	c.AddCommand(forwardListCommand(o), forwardStartCommand(o), forwardUpCommand(o), forwardDownCommand(o), forwardRemoveCommand(o), forwardOpenCommand(o))
+	c.AddCommand(forwardListCommand(o), forwardStartCommand(o), forwardUpCommand(o), forwardDownCommand(o), forwardEditCommand(o), forwardRemoveCommand(o), forwardOpenCommand(o))
 	return c
 }
 
