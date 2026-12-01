@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.8.1 — 2026-12-01
+
+- `forward edit NAME`: rename a saved forward or change its worker, ports or
+  path (flags, or a prefilled form). A running forward is restarted when its
+  worker or ports change, after the usual checks; if the new one cannot
+  start, the old one is started again.
+- `settings edit`: open the config in `$VISUAL`/`$EDITOR`. The edit is made on
+  a copy and saved only once it parses and validates (comments kept); a
+  broken one is offered for another edit, and an edit that races another
+  save is kept aside instead of overwriting it.
+- Dashboard Ports tab: `e` edits or renames the selected profile, `E` opens
+  the config file in the editor.
+
 ## v0.8.0 — 2026-11-30
 
 - `forward start|ls|up|down|rm|open`: forward a worker port to this machine

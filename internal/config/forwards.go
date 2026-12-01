@@ -142,3 +142,19 @@ func (c *Config) RemoveForward(name string) bool {
 	c.Forwards = out
 	return found
 }
+
+// ReplaceForward replaces the profile named old with f (which may carry a
+// new name), keeping created_at; it reports whether old existed.
+func (c *Config) ReplaceForward(old string, f Forward) bool {
+	for i := range c.Forwards {
+		if c.Forwards[i].Name == old {
+			if f.CreatedAt == "" {
+				f.CreatedAt = c.Forwards[i].CreatedAt
+			}
+			c.Forwards[i] = f
+			sort.SliceStable(c.Forwards, func(a, b int) bool { return c.Forwards[a].Name < c.Forwards[b].Name })
+			return true
+		}
+	}
+	return false
+}

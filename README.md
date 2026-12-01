@@ -173,9 +173,11 @@ back with `longarm admin revoke <worker>-client`.
 | `companion ferry pair SENDER:PATH RECEIVER:PATH` | write the same ferry job on both machines (same ferry version required), so bulk data goes through a cloud relay, or rsync on a direct route, instead of the hub's relay |
 | `forward start [WORKER [HOST:]PORT [LOCAL]] [--save NAME] [--open]` | forward a worker port to this machine after checks (worker online, local port free, something listening there; page title after); bare: a form. `--save` keeps it as a named profile |
 | `forward ls` / `up [NAME…]` / `down NAME\|PORT…\|--all` / `rm NAME…` / `open NAME\|PORT` | saved profiles merged with running forwards; reopen every saved one; stop; forget; open in the browser |
+| `forward edit NAME [--name N] [--worker W] [--remote R] [--local P] [--path P]` | rename or change a profile (bare: a form); a running forward is restarted when its worker or ports change, and put back if the new one cannot start |
 | `status [--doctor]` | configured hubs, local client, `longarm doctor` |
 | `skill sync` | Longarm's skill into `~/.agents/skills` + Claude symlinks; lazylongarm stub skill |
 | `settings show \| path` | effective configuration and paths |
+| `settings edit` | open the config in `$VISUAL`/`$EDITOR`; saved only once it parses and validates |
 | `--skill`, `skill print` | bundled agent operating guide |
 | `upgrade [--check]` | upgrade lazylongarm the way it was installed (release archive, go install, Homebrew) |
 

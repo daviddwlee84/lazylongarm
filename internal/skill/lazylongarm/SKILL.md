@@ -40,7 +40,8 @@ plan.
 | Preview a ferry job on a sender and a receiver (when `longarm cp` refuses a large relayed copy, exit 75) | `lazylongarm companion ferry pair <sender>:<path> <receiver>:<path> [--via baidupcs\|rclone\|ghrelease\|rsync] [--name N] --dry-run --json` (both sides need the same ferry: `setup <a> <b> --upgrade`; rsync only on a direct route) |
 | Forward a worker port to this machine (checks first: worker online, local port free, something listening) | `lazylongarm forward start <worker> <[host:]port> [local-port] --dry-run --json`, then without `--dry-run`; it prints the URL. Add `--save <name>` only for a long-lived service the user wants kept |
 | Forwards: saved profiles and running ones | `lazylongarm forward ls --json`; reopen saved ones `forward up --json`; stop `forward down <name\|port> --json` |
-| Effective config and paths | `lazylongarm settings show` |
+| Rename or change a saved forward | `lazylongarm forward edit <name> --name <new>` (or `--worker`, `--remote`, `--local`, `--path`; `--json`); restarts it when it runs |
+| Effective config and paths | `lazylongarm settings show` (a human edits it with `settings edit`) |
 
 Errors are a JSON envelope on stderr: `{"error":{"code","message","fix"?,"step"?}}`.
 Codes: `usage` (exit 2), `ssh-auth-required` (ask the user to run

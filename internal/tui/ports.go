@@ -296,6 +296,12 @@ func (m *Model) portsActions() []action {
 		{"save", "save as profile", []string{"S"}, ok && r.State == forward.StateAdHoc && !m.toolBusy, func() tea.Cmd {
 			return m.runTool("Save forward", saveFwdArgs(r)...)
 		}},
+		{"edit", "edit / rename", []string{"e"}, ok && r.Saved && !m.toolBusy, func() tea.Cmd {
+			return m.runTool("Edit "+r.Name, "forward", "edit", "--interactive", r.Name)
+		}},
+		{"config", "edit config file", []string{"E"}, !m.toolBusy, func() tea.Cmd {
+			return m.runEditor("Edit config", "settings", "edit")
+		}},
 		{"add", "new forward", []string{"a"}, !m.toolBusy, func() tea.Cmd {
 			return m.runTool("New forward", "forward", "start", "--interactive")
 		}},
@@ -399,7 +405,7 @@ func (m *Model) portsDetail() []string {
 		"  longarm "+cmd,
 		fmt.Sprintf("  lazylongarm forward down %d", r.Local))
 	if r.Saved {
-		lines = append(lines, "  lazylongarm forward up "+r.Name)
+		lines = append(lines, "  lazylongarm forward up "+r.Name, "  lazylongarm forward edit "+r.Name+" --name NEW")
 	} else {
 		lines = append(lines, fmt.Sprintf("  lazylongarm forward start %s %s %d --save NAME", r.Worker, r.Remote, r.Local))
 	}

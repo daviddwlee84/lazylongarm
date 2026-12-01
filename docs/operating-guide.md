@@ -323,7 +323,7 @@ half may already be gone) and refuses workers without the label.
 | 1 Fleet | hub registry merged with managed targets: state, CPU, memory; details add path (relay/direct), labels, last seen. Revoked workers are hidden (`t` shows them) | `n` run a job on it (`job run`) · `f` forward one of its ports (then the Ports tab) · `a` add worker · `C` add a Colab worker · `P` add peer · `x`/Enter run `uname -a` · `s` `longarm ssh` · `R` register in hc/herdr · `D` dotfiles · `A` approve a pending node (admins) · `X` revoke (confirm; a Colab worker: `worker colab rm`, which also stops its VM) |
 | 2 Jobs | active jobs (and the last 30 min; `t` shows all) with a live log tail that follows new output until you scroll up; a multi-line command (a `bash -lc` script) is one row, shown in full above the log | `n` run a job (`job run`, worker `auto`) · `f` follow log (`longarm logs -f`) · `K` kill (confirm, `--if-created-at`) |
 | 3 Hub | hub profile, `hub status` checks (incl. panel logins), `longarm doctor` | `S` hub setup · `p` panel (tunnel on/off, or the tailnet/public URL) · `U` panel login · `A` panel access |
-| 4 Ports | saved forward profiles merged with the forwards the longarm daemon runs (`up`, `down`, `ad-hoc`, `conflict`); details add the page title and the equivalent commands | `o`/Enter open in the browser · `u` start · `d` stop · `S` save an ad-hoc forward as a profile · `a` new forward (the `forward start` form) · `U` start every saved one · `X` delete a profile (confirm) |
+| 4 Ports | saved forward profiles merged with the forwards the longarm daemon runs (`up`, `down`, `ad-hoc`, `conflict`); details add the page title and the equivalent commands | `o`/Enter open in the browser · `u` start · `d` stop · `S` save an ad-hoc forward as a profile · `a` new forward (the `forward start` form) · `e` edit or rename a profile (the `forward edit` form) · `E` edit the config file in `$EDITOR` · `U` start every saved one · `X` delete a profile (confirm) |
 
 The hub keeps revoked workers' records for good (they feed its revocation
 list), so there is nothing to delete; Fleet and `worker ls` hide them, like
@@ -363,6 +363,7 @@ lazylongarm forward start worker-1 3000                    # http://127.0.0.1:30
 lazylongarm forward start worker-1 3000 13000 --save grafana --path /login --open
 lazylongarm forward ls
 lazylongarm forward down grafana        # profile name or local port; --all stops every forward
+lazylongarm forward edit grafana --name metrics   # rename; --worker/--remote/--local/--path too
 lazylongarm forward up                  # every saved profile (or name some)
 lazylongarm forward rm grafana          # forget it (stops it unless --keep-running)
 ```
@@ -394,8 +395,19 @@ path = "/login"      # optional; what `open` and the dashboard open
 hub = "hub-1"        # optional; default: the default hub
 ```
 
-You can edit this table by hand; lazylongarm rewrites the file when it saves a
-profile, which keeps unknown keys but not comments. `forward up` reopens every
+`forward edit NAME` changes a profile (without flags, a form prefilled with
+it). A rename or a new path only rewrites the profile. When the worker, the
+remote or the local port changes and the forward runs, it is stopped and the
+new one started after the same checks; if that fails, the old one is started
+again and the error says how to fix the profile. `--no-restart` only saves.
+
+You can also edit the table by hand: `lazylongarm settings edit` opens the
+config in `$VISUAL`, else `$EDITOR`, else `vi`, on a copy. When the editor
+exits, the copy is parsed and validated; one that does not pass is offered for
+another edit and never written, and one that passes replaces the config as
+written. If another lazylongarm run saved the config meanwhile, your copy is
+kept and its path printed. Commands that save the config later rewrite the
+file, which keeps unknown keys but not comments. `forward up` reopens every
 profile, for example after a reboot. Two profiles cannot share a local port.
 
 `forward ls` states: `up` (a profile, running), `down` (a profile, stopped),

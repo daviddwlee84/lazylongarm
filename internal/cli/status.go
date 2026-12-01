@@ -124,7 +124,7 @@ func settingsCommand(o *options) *cobra.Command {
 			cache, _ := config.CacheDir()
 			return writeJSON(cmd.OutOrStdout(), map[string]any{"path": o.cfg.Path(), "state_dir": state, "cache_dir": cache, "config": o.cfg, "unknown_keys": o.cfg.UnknownKeys()})
 		},
-	})
+	}, settingsEditCommand(o))
 	return c
 }
 
