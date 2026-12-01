@@ -174,6 +174,7 @@ back with `longarm admin revoke <worker>-client`.
 | `forward start [WORKER [HOST:]PORT [LOCAL]] [--save NAME] [--open]` | forward a worker port to this machine after checks (worker online, local port free, something listening there; page title after); bare: a form. `--save` keeps it as a named profile |
 | `forward ls` / `up [NAME…]` / `down NAME\|PORT…\|--all` / `rm NAME…` / `open NAME\|PORT` | saved profiles merged with running forwards; reopen every saved one; stop; forget; open in the browser |
 | `forward edit NAME [--name N] [--worker W] [--remote R] [--local P] [--path P]` | rename or change a profile (bare: a form); a running forward is restarted when its worker or ports change, and put back if the new one cannot start |
+| `daemon status` / `install [--no-forwards]` / `restart` / `uninstall` | the Longarm client daemon (it hosts forwards): show it; run it as a login service (launchd LaunchAgent / systemd user unit) that also reopens saved forwards at login; restart it (through the service when installed); remove the service |
 | `status [--doctor]` | configured hubs, local client, `longarm doctor` |
 | `skill sync` | Longarm's skill into `~/.agents/skills` + Claude symlinks; lazylongarm stub skill |
 | `settings show \| path` | effective configuration and paths |

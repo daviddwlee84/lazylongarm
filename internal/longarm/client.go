@@ -595,6 +595,40 @@ func (c *Client) DaemonStart(ctx context.Context) error {
 	return err
 }
 
+// DaemonState is `longarm daemon status --json`; Running is false (and the
+// rest empty) when no daemon serves this config directory.
+type DaemonState struct {
+	Running   bool   `json:"running"`
+	PID       int    `json:"pid,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Identity  string `json:"identity,omitempty"`
+	StartedAt string `json:"started_at,omitempty"`
+	ConfigDir string `json:"config_dir,omitempty"`
+	Hub       struct {
+		Address   string `json:"address,omitempty"`
+		Connected bool   `json:"connected"`
+	} `json:"hub"`
+}
+
+// DaemonStatus reports the background client daemon. A daemon that is not
+// running is not an error (upstream exits 255 with "not running").
+func (c *Client) DaemonStatus(ctx context.Context) (DaemonState, error) {
+	var st DaemonState
+	out, err := c.Run(ctx, 15*time.Second, nil, "daemon", "status", "--json")
+	if err != nil {
+		var e *Error
+		if errors.As(err, &e) && strings.Contains(e.Stderr, "not running") {
+			return DaemonState{}, nil
+		}
+		return st, err
+	}
+	if err := json.Unmarshal(out, &st); err != nil {
+		return st, fmt.Errorf("longarm daemon status: %w", err)
+	}
+	st.Running = st.PID != 0
+	return st, nil
+}
+
 // Exec runs a short command on worker and returns its stdout.
 func (c *Client) Exec(ctx context.Context, worker string, argv ...string) ([]byte, error) {
 	args := append([]string{"exec", worker, "--timeout", "30s", "--"}, argv...)

@@ -20,6 +20,7 @@ type statusReport struct {
 	LongarmOK bool                  `json:"longarm_installed"`
 	WhoAmI    *longarm.WhoAmI       `json:"whoami,omitempty"`
 	Doctor    []longarm.DoctorCheck `json:"doctor,omitempty"`
+	Daemon    *daemonReport         `json:"daemon,omitempty"`
 	Errors    []string              `json:"errors,omitempty"`
 }
 
@@ -41,6 +42,8 @@ func statusCommand(o *options) *cobra.Command {
 			}
 			if v, err := client.Version(ctx); err == nil {
 				rep.Longarm, rep.LongarmOK = v.Version, true
+				d := readDaemon(ctx, client, o.daemonService(hub))
+				rep.Daemon = &d
 				if w, err := client.WhoAmI(ctx); err == nil {
 					rep.WhoAmI = &w
 				} else {
@@ -84,6 +87,9 @@ func statusCommand(o *options) *cobra.Command {
 					user = ", user " + rep.WhoAmI.User
 				}
 				fmt.Fprintf(w, "client   %s (%s%s) on hub %q, certificate until %s\n", rep.WhoAmI.Name, rep.WhoAmI.Role, user, rep.WhoAmI.HubName, rep.WhoAmI.CertNotAfter)
+			}
+			if rep.Daemon != nil {
+				fmt.Fprintf(w, "daemon   %s\n", rep.Daemon.line())
 			}
 			for _, d := range rep.Doctor {
 				mark := map[string]string{"ok": "✓", "warn": "!", "fail": "✗", "skip": "-", "info": "i"}[d.Status]

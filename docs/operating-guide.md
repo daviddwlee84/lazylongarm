@@ -150,7 +150,7 @@ order of the steps:
 
 | Step | Command | What happens |
 |---|---|---|
-| 1 | `lazylongarm user self alice --device alice-laptop` | backs up `<config>/tls`, `admin user add alice --admin --panel`, `longarm join --force` with the new code (the client daemon is restarted), checks `whoami`. Prints the panel password and TOTP once |
+| 1 | `lazylongarm user self alice --device alice-laptop` | backs up `<config>/tls`, `admin user add alice --admin --panel`, `longarm join --force` with the new code (the client daemon is restarted: through its login service when [`daemon install`](#client-daemon) set one up), checks `whoami`. Prints the panel password and TOTP once |
 | 2 | `lazylongarm worker add HOST --reenroll --owner alice` per fleet worker | see [Worker add](#worker-add); refuses when this machine acts as another user (the worker would vanish from its view) or the user does not exist |
 | 3 | `lazylongarm user remove <old-certificate>` | revokes the old admin certificate's implicit user (never `--purge` here: that also deletes its job records) |
 | 4 | `lazylongarm user invite bob --out bob.md` | refuses while fleet workers exist (`--allow-fleet-workers` overrides); adds `bob` with a one-time client code and writes a 0600 Markdown invite |
@@ -351,6 +351,44 @@ Colors follow `--color auto|always|never` (`NO_COLOR` is honored in auto);
 without color, focus and state stay visible through markers (`▌`, `›`, `●/○`,
 `[x]`, bracketed buttons).
 
+## Client daemon
+
+The Longarm client daemon (`longarm daemon`) hosts port forwards and relays
+hub events. Longarm starts it on demand (`longarm daemon start`, or the first
+forward), and nothing starts it again after a reboot or a crash.
+`lazylongarm daemon install` makes it a per-user login service:
+
+| OS | Units | Manager |
+|---|---|---|
+| macOS | `~/Library/LaunchAgents/dev.lazylongarm.longarm-daemon.plist` (`RunAtLoad`, `KeepAlive`) and `dev.lazylongarm.forward-up.plist` (one-shot) | `launchctl bootstrap gui/$UID` |
+| Linux | `~/.config/systemd/user/lazylongarm-longarm-daemon.service` (`Restart=always`) and `lazylongarm-forward-up.service` (`Type=oneshot`, after the daemon) | `systemctl --user enable` + `restart` |
+
+```sh
+lazylongarm daemon status            # daemon pid, hub connection, login service
+lazylongarm daemon install --dry-run
+lazylongarm daemon install           # --no-forwards: the daemon only
+lazylongarm daemon restart           # through the login service when installed
+lazylongarm daemon uninstall         # saved forward profiles stay
+```
+
+- The daemon unit runs `longarm daemon run --log-file <config>/daemon.log`
+  with absolute binary paths; rerun `daemon install` after moving `longarm`
+  or `lazylongarm` (a Homebrew `bin/` link is used, so upgrades keep working).
+- The forward-up unit runs `lazylongarm forward up --wait-daemon 2m`: it waits
+  for the daemon first, because a forward started earlier would start a
+  daemon of its own. With no saved profiles it does nothing.
+- A daemon started by hand is stopped first. Another login service that runs
+  `longarm daemon run` (a hand-written LaunchAgent, say) is stopped and its
+  file renamed to `*.disabled-by-lazylongarm`; rename it back to restore it.
+- Once installed, `user self` and `hub setup` restart the daemon through the
+  service manager after a join (the daemon keeps the certificate it started
+  with, and stopping it would only make the manager start it again at once).
+- A hub with its own `config_dir` gets its own units, suffixed with the hub id
+  (`--hub`).
+- Linux: user services run only while the user is logged in unless
+  `sudo loginctl enable-linger <user>`; `daemon install` warns when linger is off.
+- `lazylongarm status` shows the same one-line daemon state.
+
 ## Port forwards
 
 `lazylongarm forward` wraps `longarm forward --bg`: the forward runs in the
@@ -367,6 +405,10 @@ lazylongarm forward edit grafana --name metrics   # rename; --worker/--remote/--
 lazylongarm forward up                  # every saved profile (or name some)
 lazylongarm forward rm grafana          # forget it (stops it unless --keep-running)
 ```
+
+Saved profiles do not survive a daemon restart or a reboot on their own:
+`lazylongarm daemon install` (see [Client daemon](#client-daemon)) reopens
+them at login.
 
 Before starting, three checks run: the worker is online (a near miss such as
 `Worker 1` for `worker_1` gets a "did you mean"), the local port is free, and

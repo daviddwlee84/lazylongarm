@@ -51,6 +51,7 @@ type LocalDeps struct {
 	CacheDir string
 	Client   LongarmClient
 	Install  func(ctx context.Context, env *plan.Env, tag string) (string, error)
+	Service  DaemonService // the client daemon's login service, if installed
 }
 
 // HubDefaults derives a request from probed facts.
@@ -597,8 +598,9 @@ func clientEnrollSteps(req HubRequest, host, address string, deps HubDeps) []pla
 			if err != nil {
 				return &plan.UnknownError{Err: err}
 			}
-			if err := locals.Client.DaemonStart(ctx); err != nil {
-				env.Logf("  ! longarm daemon start: %v", err)
+			restartClientDaemon(ctx, env, locals.Client, locals.Service)
+			if !serviceManaged(locals.Service) {
+				env.Logf("  tip: `lazylongarm daemon install` keeps the client daemon running across reboots")
 			}
 			return nil
 		},

@@ -35,6 +35,9 @@ type SelfRequest struct {
 	Device    string // node name of this machine's new certificate ("" = upstream's default)
 	Panel     bool   // also create a web panel login (approves `longarm login` of later devices at /link)
 	ConfigDir string // this machine's client config directory (backed up first)
+	// Service is the client daemon's login service, if any: it then restarts
+	// the daemon after the join instead of `longarm daemon stop` / `start`.
+	Service DaemonService
 }
 
 // FleetWorkers returns the approved workers without an owner: every user of
@@ -163,18 +166,22 @@ func BuildUserSelf(req SelfRequest, who longarm.WhoAmI, users longarm.UserList, 
 	p.Steps = append(p.Steps, plan.Step{
 		ID: "join", Title: "Enroll this machine's longarm with the new certificate", Idempotent: false,
 		Actions: []plan.Action{
-			{Where: "local", Display: "longarm daemon stop"},
+			daemonBefore(req.Service),
 			{Where: "local", Display: fmt.Sprintf("longarm join %s <code> --ca-fingerprint %s --force", req.Hub.Address, shortFP(req.Hub.CAFingerprint))},
-			{Where: "local", Display: "longarm daemon start"},
+			daemonAfter(req.Service),
 		},
 		Apply: func(ctx context.Context, env *plan.Env) error {
 			code := env.Secret("user_code")
 			if code.Empty() {
 				return errors.New("no join code from the previous step (rerun the plan)")
 			}
-			// The daemon keeps the identity it started with.
-			if err := client.DaemonStop(ctx); err != nil {
-				env.Logf("  ! longarm daemon stop: %v", err)
+			// The daemon keeps the identity it started with. A login service
+			// would start a stopped daemon again at once (with the old
+			// certificate), so then it is restarted after the join instead.
+			if !serviceManaged(req.Service) {
+				if err := client.DaemonStop(ctx); err != nil {
+					env.Logf("  ! longarm daemon stop: %v", err)
+				}
 			}
 			out, err := client.JoinForce(ctx, req.Hub.Address, code, req.Hub.CAFingerprint)
 			if err != nil {
@@ -185,9 +192,7 @@ func BuildUserSelf(req SelfRequest, who longarm.WhoAmI, users longarm.UserList, 
 					env.Logf("  │ %s", line)
 				}
 			}
-			if err := client.DaemonStart(ctx); err != nil {
-				env.Logf("  ! longarm daemon start: %v", err)
-			}
+			restartClientDaemon(ctx, env, client, req.Service)
 			return nil
 		},
 	})

@@ -41,6 +41,8 @@ plan.
 | Forward a worker port to this machine (checks first: worker online, local port free, something listening) | `lazylongarm forward start <worker> <[host:]port> [local-port] --dry-run --json`, then without `--dry-run`; it prints the URL. Add `--save <name>` only for a long-lived service the user wants kept |
 | Forwards: saved profiles and running ones | `lazylongarm forward ls --json`; reopen saved ones `forward up --json`; stop `forward down <name\|port> --json` |
 | Rename or change a saved forward | `lazylongarm forward edit <name> --name <new>` (or `--worker`, `--remote`, `--local`, `--path`; `--json`); restarts it when it runs |
+| Client daemon (hosts forwards): running? login service? | `lazylongarm daemon status --json` |
+| Preview keeping the client daemon running across reboots (and reopening saved forwards at login) | `lazylongarm daemon install --dry-run --json` (`--no-forwards`: daemon only); `daemon restart`, `daemon uninstall` |
 | Effective config and paths | `lazylongarm settings show` (a human edits it with `settings edit`) |
 
 Errors are a JSON envelope on stderr: `{"error":{"code","message","fix"?,"step"?}}`.

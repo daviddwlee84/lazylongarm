@@ -119,7 +119,7 @@ func (o *options) hubDeps(ctx context.Context, cmd *cobra.Command, req flows.Hub
 	client := &longarm.Client{}
 	deps := flows.HubDeps{
 		Config: o.cfg,
-		Locals: &flows.LocalDeps{CacheDir: cacheDir, Client: client, Install: func(ctx context.Context, env *plan.Env, tag string) (string, error) {
+		Locals: &flows.LocalDeps{CacheDir: cacheDir, Client: client, Service: newLoginService(""), Install: func(ctx context.Context, env *plan.Env, tag string) (string, error) {
 			path, err := flows.InstallLocal(ctx, env, cacheDir, tag)
 			if err == nil {
 				client.Bin = path
