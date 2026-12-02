@@ -396,7 +396,14 @@ func (s Service) Load(ctx context.Context, units []Unit) error {
 		if _, err := s.run(ctx, "systemctl", "--user", "enable", u.Name); err != nil {
 			return err
 		}
-		if _, err := s.run(ctx, "systemctl", "--user", "restart", u.Name); err != nil {
+		// The forward-up oneshot is started without waiting, as launchd
+		// does: a forward that cannot open now must not fail the install
+		// (its result is in `journalctl --user -u <unit>`).
+		args := []string{"--user", "restart", u.Name}
+		if u.Name != s.DaemonName() {
+			args = []string{"--user", "restart", "--no-block", u.Name}
+		}
+		if _, err := s.run(ctx, "systemctl", args...); err != nil {
 			return err
 		}
 	}

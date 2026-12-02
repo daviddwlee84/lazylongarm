@@ -232,7 +232,16 @@ func (o *options) daemonSpec(h *config.Hub, client *longarm.Client, forwards boo
 	if abs, err := filepath.Abs(bin); err == nil {
 		bin = abs
 	}
-	spec := loginsvc.Spec{Longarm: bin, Forwards: forwards, AppConfig: o.cfg.Path()}
+	spec := loginsvc.Spec{Longarm: bin, Forwards: forwards}
+	// Pin the config file the forward-up unit reads only when it exists: a
+	// --config that names a missing file is an error, and a missing default
+	// one is just no saved profiles (an explicit missing --config never gets
+	// here: loading it already failed).
+	if p := o.cfg.Path(); p != "" {
+		if _, err := os.Stat(p); err == nil {
+			spec.AppConfig = p
+		}
+	}
 	if h != nil {
 		spec.ConfigDir = h.ConfigDir
 		if h.ConfigDir != "" {

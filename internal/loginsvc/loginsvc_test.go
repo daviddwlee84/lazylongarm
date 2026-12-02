@@ -192,6 +192,17 @@ func TestSystemdStatusAndLinger(t *testing.T) {
 	if l, ok := s.Linger(context.Background(), "u"); l || !ok {
 		t.Fatal("linger no")
 	}
+	units, _ := s.Units(spec())
+	f.calls = nil
+	if err := s.Load(context.Background(), units); err != nil {
+		t.Fatal(err)
+	}
+	want := "systemctl --user daemon-reload\n" +
+		"systemctl --user enable lazylongarm-longarm-daemon.service\nsystemctl --user restart lazylongarm-longarm-daemon.service\n" +
+		"systemctl --user enable lazylongarm-forward-up.service\nsystemctl --user restart --no-block lazylongarm-forward-up.service"
+	if got := strings.Join(f.calls, "\n"); got != want {
+		t.Fatalf("systemd load:\n%s", got)
+	}
 	f.fail = map[string]bool{"launchctl": true}
 	if st := (Service{GOOS: "darwin", Home: t.TempDir(), Run: f.run}).Status(context.Background()); st.Loaded {
 		t.Fatal("print failure = not loaded")

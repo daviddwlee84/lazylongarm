@@ -91,8 +91,8 @@ func TestDaemonInstallStatusUninstall(t *testing.T) {
 		}
 	}
 	b, _ := os.ReadFile(filepath.Join(agents, "dev.lazylongarm.forward-up.plist"))
-	if !strings.Contains(string(b), "<string>--config</string>") || !strings.Contains(string(b), "<string>--wait-daemon</string>") {
-		t.Errorf("forward-up unit:\n%s", b)
+	if strings.Contains(string(b), "<string>--config</string>") || !strings.Contains(string(b), "<string>--wait-daemon</string>") {
+		t.Errorf("forward-up unit without a config file must not pin a missing --config:\n%s", b)
 	}
 	log, _ := os.ReadFile(os.Getenv("FAKE_LOG"))
 	if !strings.Contains(string(log), "daemon stop") {
@@ -120,8 +120,14 @@ func TestDaemonInstallStatusUninstall(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(agents, "dev.lazylongarm.forward-up.plist")); err == nil {
 		t.Fatal("--no-forwards keeps an earlier forward-up unit")
 	}
-	if code, _, errOut := run(t, false, "daemon", "install", "--yes"); code != 0 {
+	cfg := filepath.Join(home, "ll.toml")
+	_ = os.WriteFile(cfg, nil, 0o644)
+	if code, _, errOut := run(t, false, "--config", cfg, "daemon", "install", "--yes"); code != 0 {
 		t.Fatalf("reinstall: %d %s", code, errOut)
+	}
+	b, _ = os.ReadFile(filepath.Join(agents, "dev.lazylongarm.forward-up.plist"))
+	if !strings.Contains(string(b), "<string>--config</string>\n\t\t<string>"+cfg+"</string>") {
+		t.Errorf("an existing config file is pinned:\n%s", b)
 	}
 	if code, out, _ := run(t, false, "daemon", "restart"); code != 0 || !strings.Contains(out, "login service dev.lazylongarm.longarm-daemon") {
 		t.Fatalf("restart: %d %s", code, out)
