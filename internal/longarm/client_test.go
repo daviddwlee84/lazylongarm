@@ -116,6 +116,11 @@ func TestHelperLongarm(t *testing.T) {
 	case "worker-add":
 		fmt.Println("ABCD-EFGH-1234")
 		fmt.Fprintln(os.Stderr, "run longarmd join ...")
+	case "daemon-up":
+		fmt.Print(`{"identity":"admin/laptop","hub":{"address":"hub.example.com:7443","connected":true},"started_at":"2026-12-01T14:42:22Z","pid":4242,"version":"0.1.42","config_dir":"/home/u/.config/longarm"}`)
+	case "daemon-down":
+		fmt.Fprintln(os.Stderr, "longarm: longarm daemon is not running (no /tmp/x/daemon.addr) (trace 1)")
+		os.Exit(255)
 	case "denied":
 		fmt.Fprintln(os.Stderr, "certificate expired")
 		os.Exit(77)
@@ -237,5 +242,19 @@ func TestJoinCodeOwnerOnlyForWorkers(t *testing.T) {
 	}
 	if argv := strings.Join(joinCodeArgs(JoinCodeRequest{Role: "client", Name: "c1", Owner: "alice", TTL: time.Minute}), " "); strings.Contains(argv, "--owner") {
 		t.Fatalf("client code with --owner: %q", argv)
+	}
+}
+
+func TestDaemonStatus(t *testing.T) {
+	st, err := fakeLongarm(t, "daemon-up").DaemonStatus(context.Background())
+	if err != nil || !st.Running || st.PID != 4242 || !st.Hub.Connected || st.Identity != "admin/laptop" {
+		t.Fatalf("up: %+v %v", st, err)
+	}
+	st, err = fakeLongarm(t, "daemon-down").DaemonStatus(context.Background())
+	if err != nil || st.Running {
+		t.Fatalf("down: %+v %v", st, err)
+	}
+	if _, err := fakeLongarm(t, "denied").DaemonStatus(context.Background()); err == nil {
+		t.Fatal("other failures stay errors")
 	}
 }

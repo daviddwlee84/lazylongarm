@@ -129,6 +129,7 @@ and remove the old certificate's user (` + "`lazylongarm user remove <old>`" + `
 			}
 			req.Hub, req.Name = h, args[0]
 			req.ConfigDir = h.ConfigDir
+			req.Service = o.daemonService(h)
 			if req.ConfigDir == "" {
 				home, err := os.UserHomeDir()
 				if err != nil {

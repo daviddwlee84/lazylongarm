@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/daviddwlee84/lazylongarm/internal/config"
+	"github.com/daviddwlee84/lazylongarm/internal/flows"
 	"github.com/daviddwlee84/lazylongarm/internal/forward"
 	"github.com/daviddwlee84/lazylongarm/internal/longarm"
 	"github.com/daviddwlee84/lazylongarm/internal/plan"
@@ -442,6 +443,8 @@ func forwardReview(p forward.Plan, r forward.Request, f forwardStartFlags) strin
 
 func forwardUpCommand(o *options) *cobra.Command {
 	var all, dryRun bool
+	var hubID string
+	var waitDaemon time.Duration
 	c := &cobra.Command{
 		Use:   "up [name...]",
 		Short: "Start saved profiles (all of them by default); running ones are left alone",
@@ -454,8 +457,42 @@ func forwardUpCommand(o *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if hubID != "" {
+				h, ok := o.cfg.Hub(hubID)
+				if !ok {
+					return usage("no hub %q in %s", hubID, o.cfg.Path())
+				}
+				kept := profiles[:0]
+				for _, p := range profiles {
+					if p.Hub == h.ID || (p.Hub == "" && h.ID == o.cfg.DefaultHub) {
+						kept = append(kept, p)
+					}
+				}
+				profiles = kept
+			}
 			if len(profiles) == 0 {
+				if waitDaemon > 0 {
+					return nil // at login with nothing saved: not an error
+				}
 				return usage("no saved forwards; save one with: lazylongarm forward start <worker> <port> --save NAME")
+			}
+			if waitDaemon > 0 && !dryRun {
+				// At login the daemon's login service may still be starting;
+				// a forward started first would start a daemon of its own.
+				waited := map[string]bool{}
+				for _, prof := range profiles {
+					if waited[prof.Hub] {
+						continue
+					}
+					waited[prof.Hub] = true
+					client, err := o.forwardClient(prof.Hub)
+					if err != nil {
+						return err
+					}
+					if _, err := flows.WaitDaemon(cmd.Context(), client, waitDaemon); err != nil {
+						return err
+					}
+				}
 			}
 			type upResult struct {
 				Name    string            `json:"name"`
@@ -541,6 +578,8 @@ func forwardUpCommand(o *options) *cobra.Command {
 	}
 	c.Flags().BoolVar(&all, "all", false, "every saved profile (the default without names)")
 	c.Flags().BoolVar(&dryRun, "dry-run", false, "run the checks only")
+	c.Flags().StringVar(&hubID, "hub", "", "only the profiles of this hub")
+	c.Flags().DurationVar(&waitDaemon, "wait-daemon", 0, "first wait up to this long for the client daemon (the login service uses 2m)")
 	c.ValidArgsFunction = o.completeForwardNames
 	return c
 }

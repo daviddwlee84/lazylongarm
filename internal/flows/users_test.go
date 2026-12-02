@@ -269,3 +269,39 @@ func TestUserSelfWarnsWithoutPanel(t *testing.T) {
 		t.Fatal("warned although the user has a panel login")
 	}
 }
+
+type fakeService struct {
+	installed bool
+	calls     *[]string
+}
+
+func (f fakeService) Installed() bool { return f.installed }
+func (f fakeService) Restart(context.Context) error {
+	*f.calls = append(*f.calls, "service restart")
+	return nil
+}
+
+// With a login service the daemon is not stopped before the join (the
+// service manager would restart it with the old certificate at once): the
+// service restarts it afterwards.
+func TestUserSelfWithLoginService(t *testing.T) {
+	req, client := selfFixture(t)
+	req.Service = fakeService{installed: true, calls: &client.calls}
+	p, err := BuildUserSelf(req, client.who, longarm.UserList{}, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	p.Render(&b)
+	if !strings.Contains(b.String(), "restart the client daemon through its login service") || strings.Contains(b.String(), "longarm daemon stop") {
+		t.Fatalf("review:\n%s", b.String())
+	}
+	env := plan.NewEnv()
+	env.SetSecret("user_code", secret.New("C0DE"))
+	if err := stepByID(t, p, "join").Apply(context.Background(), env); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(client.calls, ","); got != "join --force,service restart" {
+		t.Fatalf("calls %s", got)
+	}
+}

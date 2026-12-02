@@ -94,9 +94,11 @@ user service), `worker ls`, `status`, dashboard (Fleet/Jobs/Hub), embedded skill
   → [backlog](backlog/ephemeral-cloud-workers.md)
 - **Port forwards, follow-ups (P3, S)**: `forward` and the Ports tab are in
   (preflight, `[[forwards]]` profiles, ad-hoc forwards). Still open: `longarm
-  link ls` (worker-to-worker links) in the Ports tab, a `forward up` hook at
-  login (launchd / systemd user unit) if reopening by hand proves annoying,
-  and Web preview if upstream #159 lands.
+  link ls` (worker-to-worker links) in the Ports tab, and Web preview if
+  upstream #159 lands. (`forward up` at login is in: `daemon install`.)
+- **Client daemon follow-ups (P3, S)**: show the daemon line and an
+  install/restart action in the dashboard; offer `daemon install` as an
+  optional step of `hub setup` / `user self` instead of only a tip.
 - **Localhost domains for forwards (P3, M)**: `http://grafana.localhost:<port>`
   instead of remembering which port is which, from a built-in Host-routing
   proxy over the forwards (no Traefik). → [backlog](backlog/localhost-domains.md)

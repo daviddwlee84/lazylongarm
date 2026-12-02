@@ -31,7 +31,9 @@ internal/secret        redacting wrapper for join codes / TOTP secrets
   until the user inspects (`--force-resume`).
 - **Longarm's contract only.** Exit codes, `--json`, feature names
   (docs/programs.md upstream). The daemon's `/v1/*` API and data directories
-  are internal and unused. Fixtures from upstream are vendored in
+  are internal and unused (the client daemon is read through
+  `longarm daemon status --json`, and its login service only runs
+  `longarm daemon run`). Fixtures from upstream are vendored in
   `internal/longarm/testdata/upstream`.
 - **OpenSSH is the authority.** No SSH config parsing except `ssh -G` for
   ControlMaster fields and Host aliases as picker suggestions. Background
