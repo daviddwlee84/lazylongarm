@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.8.2 — 2026-12-02
+
+- `daemon status|install|uninstall|restart`: keep this machine's Longarm
+  client daemon running across reboots as a login service (a macOS
+  LaunchAgent or a systemd user unit). It is restarted when it exits, and at
+  login a second unit runs `forward up --wait-daemon` to reopen the saved
+  `[[forwards]]` profiles (`--no-forwards` installs the daemon only). Another
+  login service that already runs `longarm daemon run` is retired (renamed to
+  `*.disabled-by-lazylongarm`) so two supervisors do not fight over it; on
+  Linux without linger the plan warns that the units only run while you are
+  logged in. `--hub` installs one per extra hub config.
+- `status` shows the client daemon: running or not, pid, hub connection and
+  whether a login service supervises it.
+- `user self` and `hub setup` restart the daemon through its login service
+  when one is installed, so it picks up the new certificate instead of being
+  stopped under the service manager.
+- `forward up --wait-daemon DURATION` waits for the client daemon first and
+  succeeds quietly when no profiles are saved; `--hub` picks the hub config.
+
 ## v0.8.1 — 2026-12-01
 
 - `forward edit NAME`: rename a saved forward or change its worker, ports or
