@@ -58,7 +58,29 @@ restarts the hub (`restart-hub` step).
   blocks the next run until you inspect it; then `--force-resume`.
 - `lazylongarm hub status` lists service, healthz, reachability, NSG rules and
   enrollment with fix hints.
-- Hub logs: `ssh <hub> sudo journalctl -u longarm-hub -n 100`.
+- `lazylongarm hub logs` shows the last 200 entries from the Hub's systemd
+  journal. Use `-f` to follow, `-n` to change the history size, and `--hub`
+  to select a profile. For example, run
+  `lazylongarm hub logs -f --since '30 minutes ago' --match worker-1` to
+  correlate worker heartbeats and relay events. `--level warn` keeps warnings
+  and errors. `--json` produces one record per line and `--color never`
+  disables colors in text output.
+- In the Hub tab, press `L` to open the journal. Press `/` and Enter to apply
+  a text filter, `w` to toggle warnings and errors, `f` to pause or resume
+  scrolling, and End to return to the latest entries. If SSH disconnects,
+  `r` reloads the latest entries and resumes streaming. Press Esc to return
+  to the checks.
+- Logs use the Hub profile's SSH host. The SSH account needs journal read
+  access or non-interactive permission to run `sudo -n -- journalctl`.
+
+For brief disconnects, reconnect and compare the time of the outage with
+`node offline` and relay events in the Hub journal. If one worker stays offline
+for a couple of minutes, reach it through an independent SSH connection or its
+console and check whether `longarmd` is running. Restart the worker service if
+it is unresponsive while the host is healthy, after allowing for interruptions
+to active connections and port forwards. Then confirm that the Hub shows it
+online and `longarm exec <worker> -- true` succeeds. If several workers drop
+together, check the Hub service and shared network path before restarting workers.
 
 ## Worker add
 
@@ -322,7 +344,7 @@ half may already be gone) and refuses workers without the label.
 |---|---|---|
 | 1 Fleet | hub registry merged with managed targets: state, CPU, memory; details add path (relay/direct), labels, last seen. Revoked workers are hidden (`t` shows them) | `n` run a job on it (`job run`) · `f` forward one of its ports (then the Ports tab) · `a` add worker · `C` add a Colab worker · `P` add peer · `x`/Enter run `uname -a` · `s` `longarm ssh` · `R` register in hc/herdr · `D` dotfiles · `A` approve a pending node (admins) · `X` revoke (confirm; a Colab worker: `worker colab rm`, which also stops its VM) |
 | 2 Jobs | active jobs (and the last 30 min; `t` shows all) with a live log tail that follows new output until you scroll up; a multi-line command (a `bash -lc` script) is one row, shown in full above the log | `n` run a job (`job run`, worker `auto`) · `f` follow log (`longarm logs -f`) · `K` kill (confirm, `--if-created-at`) |
-| 3 Hub | hub profile, `hub status` checks (incl. panel logins), `longarm doctor` | `S` hub setup · `p` panel (tunnel on/off, or the tailnet/public URL) · `U` panel login · `A` panel access |
+| 3 Hub | hub profile, `hub status` checks (incl. panel logins), `longarm doctor` | `L` Hub logs · `S` hub setup · `p` panel (tunnel on/off, or the tailnet/public URL) · `U` panel login · `A` panel access |
 | 4 Ports | saved forward profiles merged with the forwards the longarm daemon runs (`up`, `down`, `ad-hoc`, `conflict`); details add the page title and the equivalent commands | `o`/Enter open in the browser · `u` start · `d` stop · `S` save an ad-hoc forward as a profile · `a` new forward (the `forward start` form) · `e` edit or rename a profile (the `forward edit` form) · `E` edit the config file in `$EDITOR` · `U` start every saved one · `X` delete a profile (confirm) |
 
 The hub keeps revoked workers' records for good (they feed its revocation

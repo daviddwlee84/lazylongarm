@@ -12,6 +12,7 @@ the script can assert that canceled wizards changed nothing.
 """
 import codecs
 import fcntl
+import json
 import os
 import re
 from pathlib import Path
@@ -39,6 +40,26 @@ for last; do :; done
 case "$last" in
   *probe_done*) [ -f "$FAKE_SLOW" ] && sleep 20; cat "$FAKE_PROBE";;
   *"systemctl is-active longarm-hub"*) printf 'active\n0.1.42\n{"ok":true,"version":"v0.1.42"}\n';;
+  *"'--follow'"*)
+    i=0
+    printf '{"__REALTIME_TIMESTAMP":"1796313600000000","PRIORITY":"6","MESSAGE":"first journal entry"}\n'
+    while [ "$i" -lt 30 ]; do
+      printf '{"__REALTIME_TIMESTAMP":"1796313600000000","PRIORITY":"6","MESSAGE":"ordinary journal entry %s"}\n' "$i"
+      i=$((i+1))
+    done
+    printf '{"__REALTIME_TIMESTAMP":"1796313600000000","PRIORITY":"6","MESSAGE":"time=now level=WARN msg=\\"heartbeats missing\\" node=worker-1"}\n'
+    printf '{"__REALTIME_TIMESTAMP":"1796313600000000","PRIORITY":"6","MESSAGE":"time=now level=INFO msg=\\"node online\\" node=worker-2"}\n'
+    if [ -f "$FAKE_JOURNAL_DROP" ]; then
+      rm "$FAKE_JOURNAL_DROP"
+      echo 'Connection to hub.example.com closed by remote host.' >&2
+      exit 255
+    fi
+    exec sleep 60
+    ;;
+  *"'--lines="*)
+    printf '{"__REALTIME_TIMESTAMP":"1796313600000000","PRIORITY":"6","MESSAGE":"time=now level=WARN msg=\\"heartbeats missing\\" node=worker-1"}\n'
+    printf '{"__REALTIME_TIMESTAMP":"1796313600000000","PRIORITY":"6","MESSAGE":"time=now level=INFO msg=\\"node online\\" node=worker-2"}\n'
+    ;;
 esac
 exit 0
 """
@@ -210,6 +231,7 @@ def environment(root):
         "FAKE_PROBE": str(root / "probe.txt"),
         "FAKE_SLOW": str(root / "slow"),
         "FAKE_CLIP": str(root / "clipboard.txt"),
+        "FAKE_JOURNAL_DROP": str(root / "journal-drop"),
         "FIXTURES": str(FIXTURES),
         "TERM": "xterm-256color",
         "LANG": "en_US.UTF-8",
@@ -396,8 +418,14 @@ def no_color(env):
     t = Terminal([], {**env, "NO_COLOR": "1"})
     t.wait("worker-1")
     assert "[1 Fleet" in t.text(), t.text()
+    t.send("3")
+    t.send("L")
+    t.wait("node=worker-2")
+    t.send("/")
+    t.wait("filter by message or worker")
     colors = re.findall(rb"\x1b\[[0-9;]*(?:3[0-7]|9[0-7]|4[0-7]|10[0-7]|38;5|48;5|38;2|48;2)[0-9;]*m", t.raw)
     assert not colors, f"NO_COLOR dashboard emitted colors: {colors[:5]}"
+    t.send("\x1b")
     t.send("q")
     assert t.exit_code() == 0
     print("NO_COLOR dashboard (markers kept, no colors): ok")
@@ -413,6 +441,53 @@ def narrow(env):
     print("narrow 64x18 dashboard: ok")
 
 
+def hub_journal(env):
+    args = [str(ROOT / "bin/lazylongarm"), "hub", "logs", "-n", "2"]
+    result = subprocess.run([*args, "--color=never"], env=env, capture_output=True, text=True, check=True)
+    assert "WARN  msg=" in result.stdout and "INFO  [UP]" in result.stdout and "\x1b" not in result.stdout, result.stdout
+    result = subprocess.run([*args, "--json", "--color=always", "--level", "warn", "--match", "WORKER-1"],
+                            env=env, capture_output=True, text=True, check=True)
+    entries = [json.loads(line) for line in result.stdout.splitlines()]
+    assert len(entries) == 1 and entries[0]["level"] == "warn" and "worker-1" in entries[0]["message"], result.stdout
+
+    Path(env["FAKE_JOURNAL_DROP"]).touch()
+    t = Terminal([], env)
+    t.wait("worker-1")
+    t.send("3")
+    t.wait("longarm-hub.service active")
+    t.send("L")
+    t.wait("Hub logs")
+    t.wait("Disconnected")
+    t.wait("heartbeats missing")
+    t.send("r")
+    t.wait("Following")
+    t.wait("node=worker-2")
+    t.send("\x1b[H")
+    t.wait("Scroll paused")
+    t.wait("first journal entry")
+    t.send("\x1b[F")
+    t.wait("Following")
+    t.wait("node=worker-2")
+    t.send("/")
+    t.send("WORKER-1")
+    t.send("\r")
+    t.wait("heartbeats missing")
+    assert "node=worker-2" not in t.text(), t.text()
+    t.send("/")
+    t.send("\x15")
+    t.send("\r")
+    t.send("w")
+    t.wait("warnings + errors")
+    t.wait("heartbeats missing")
+    assert "node=worker-2" not in t.text(), t.text()
+    t.send("\x1b")
+    t.wait("longarm-hub.service active")
+    t.send("q")
+    assert t.exit_code() == 0
+    assert Path(env["FAKE_LOG"]).read_text().count("'--follow'") == 2
+    print("Hub journal (CLI text and JSON, embedded filtering, scrolling and reconnect): ok")
+
+
 def main():
     if not (ROOT / "bin/lazylongarm").exists():
         sys.exit("build first: go build -o bin/lazylongarm ./cmd/lazylongarm")
@@ -420,6 +495,7 @@ def main():
         root = Path(scratch)
         env = environment(root)
         dashboard(env)
+        hub_journal(env)
         wizard_cancel(env, root / "fake.log")
         ctrl_c_in_handoff(env, root)
         companion_remotes_cancel(env, root / "fake.log")

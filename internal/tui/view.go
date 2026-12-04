@@ -115,6 +115,8 @@ func (m *Model) layout() layout {
 
 	split := !(m.tab == tabHub && m.hub == nil)
 	switch {
+	case m.hubLog != nil && w < 90:
+		l.detail = theme.Rect{X: 0, Y: bodyY, W: w, H: bodyH}
 	case !split:
 		l.list = theme.Rect{X: 0, Y: bodyY, W: w, H: bodyH}
 	case w >= 90:
@@ -230,6 +232,10 @@ func (m *Model) footerItems() []footItem {
 		if a.enabled {
 			out = append(out, footItem{key: a.keys[0], label: a.label, kind: zAction, id: a.id})
 		}
+	}
+	if m.hubLog != nil {
+		return append(out, footItem{key: "/", label: "filter"}, footItem{key: "w", label: "warnings"},
+			footItem{key: "f", label: "follow"}, footItem{key: "r", label: "reconnect"}, footItem{key: "↑↓", label: "scroll"})
 	}
 	nav := "select"
 	if m.tab == tabHub || m.focusDetail {
@@ -419,6 +425,9 @@ func (m *Model) detailTitle() string {
 	case tabJobs:
 		return "Job · log tail"
 	case tabHub:
+		if m.hubLog != nil {
+			return "Hub logs"
+		}
 		return "Checks"
 	case tabPorts:
 		return "Forward"
@@ -749,6 +758,9 @@ func (m *Model) detailContent(w int) ([]string, int) {
 		}
 		return lines, pin
 	case tabHub:
+		if m.hubLog != nil {
+			return m.hubLogLines(w)
+		}
 		return m.hubCheckLines(), 0
 	}
 	return nil, 0
@@ -830,6 +842,11 @@ func (m *Model) helpLines() []string {
 		k("r", "refresh now (auto every "+m.opts.Refresh.String()+")"),
 		k("M", "mouse on/off (off = the terminal's own text selection)"),
 		k("q", "quit; Ctrl+C always quits"),
+		"", t.Accent.Render("Hub logs"),
+		k("L / Esc", "toggle the Hub journal / return to checks"),
+		k("/ · w", "filter by text / toggle warnings + errors"),
+		k("f · End", "toggle following / jump to the live tail"),
+		k("r", "reconnect to the journal"),
 		"", t.Accent.Render("Mouse"),
 		"  click a tab, a row or a footer hint; the wheel scrolls the pane under it",
 		"  drag over the right pane to copy whole lines (log, details)",

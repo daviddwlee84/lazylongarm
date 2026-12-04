@@ -93,6 +93,7 @@ type Model struct {
 	hubGen     uint64
 	hubPending bool
 	doctor     []longarm.DoctorCheck
+	hubLog     *hubLogState
 
 	logs         map[string]logState
 	logToken     uint64
@@ -149,12 +150,16 @@ func New(opts Options) *Model {
 }
 
 func (m *Model) setConfig(cfg *config.Config) {
+	previous := m.hub
 	m.cfg = cfg
 	m.hub = nil
 	if cfg != nil {
 		if h, ok := cfg.Hub(""); ok {
 			m.hub = h
 		}
+	}
+	if previous != nil && (m.hub == nil || previous.ID != m.hub.ID || previous.SSHHost != m.hub.SSHHost) {
+		m.closeHubLog()
 	}
 	dir := ""
 	if m.hub != nil {
@@ -421,6 +426,7 @@ func (m *Model) PanelURL() string {
 
 // Close releases resources the dashboard owns (the panel tunnel).
 func (m *Model) Close() {
+	m.closeHubLog()
 	if m.panel != nil {
 		_ = m.panel.Close()
 		m.panel = nil
@@ -603,6 +609,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case fwdProbeMsg:
 		m.fwdHTTP[msg.id] = msg.info
 		return m, nil
+	case hubLogBatch:
+		return m, m.addHubLogs(msg)
+	case tea.PasteMsg:
+		if m.hubLog != nil && m.hubLog.input.Focused() {
+			var cmd tea.Cmd
+			m.hubLog.input, cmd = m.hubLog.input.Update(msg)
+			return m, cmd
+		}
 	case hubStatusMsg:
 		if msg.gen == m.hubGen {
 			m.hubPending = false
@@ -773,6 +787,11 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.hubLog != nil {
+		if handled, cmd := m.hubLogKey(msg); handled {
+			return m, cmd
+		}
+	}
 	if m.pendingG {
 		m.pendingG = false
 		if k == "g" {
@@ -871,6 +890,12 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) switchTab(t int) tea.Cmd {
+	if m.hubLog != nil {
+		if t == tabHub {
+			return nil
+		}
+		m.closeHubLog()
+	}
 	m.tab = t
 	m.focusDetail = false
 	m.detailScroll, m.detailFollow, m.drag = 0, t == tabJobs, nil
@@ -1143,7 +1168,11 @@ func (m *Model) actions() []action {
 	case tabPorts:
 		out = append(out, m.portsActions()...)
 	case tabHub:
+		if m.hubLog != nil {
+			return append(out, action{"hub-log", "checks", []string{"L"}, true, m.openHubLog})
+		}
 		out = append(out,
+			action{"hub-log", "Hub logs", []string{"L"}, hasHub && m.hub.SSHHost != "" && !m.toolBusy, m.openHubLog},
 			action{"setup", map[bool]string{true: "rerun hub setup", false: "hub setup"}[hasHub], []string{"S"}, !m.toolBusy, func() tea.Cmd { return m.runTool("Hub setup", "hub", "setup") }},
 			action{"import", "import hub", []string{"I"}, !hasHub && !m.toolBusy, func() tea.Cmd { return m.runTool("Hub import", "hub", "import") }},
 			action{"panel", map[bool]string{true: "close panel", false: "web panel"}[m.panel != nil], []string{"p"}, hasHub && (m.hub.SSHHost != "" || m.hub.PanelURL() != "") && !m.panelPending, func() tea.Cmd { return m.togglePanel() }},
