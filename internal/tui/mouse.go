@@ -183,6 +183,10 @@ func (m *Model) wheel(l layout, mo tea.Mouse) tea.Cmd {
 func (m *Model) scrollDetail(l layout, delta int) {
 	n := max(0, min(l.dOff+delta, l.dMax))
 	m.detailScroll = n
+	if m.hubLog != nil {
+		m.detailFollow = delta > 0 && n == l.dMax
+		return
+	}
 	m.detailFollow = m.tab == tabJobs && n == l.dMax
 }
 
@@ -224,6 +228,10 @@ func (m *Model) yank() tea.Cmd {
 		text := strings.TrimRight(connection.Sanitize(m.logs[j.Job.Spec.ID].text), "\n")
 		return m.copyText("the log of "+short(j.Job.Spec.ID)+" ("+plural(strings.Count(text, "\n")+1, "line")+")", text)
 	case tabHub:
+		if m.hubLog != nil {
+			lines := m.hubLogRows(m.hubLog.entries, 1<<16)
+			return m.copyText("Hub logs", ansi.Strip(strings.Join(lines, "\n")))
+		}
 		if u := m.PanelURL(); u != "" {
 			return m.copyText("the panel URL", u)
 		}

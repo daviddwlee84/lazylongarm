@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 	"sync/atomic"
@@ -115,32 +116,54 @@ func Run(ctx context.Context, req Request) (Result, error) {
 		}
 		return res, nil
 	}
+	res.ExitCode, err = commandFailure(ctx, req, runErr, stderr.String())
+	return res, err
+}
+
+// Stream delivers stdout as it arrives and keeps bounded stderr for
+// diagnostics. The caller controls the lifetime through ctx.
+func Stream(ctx context.Context, host, script string, args []string, stdout io.Writer) error {
+	req := Request{Host: host, Script: script, Args: args}
+	cmd, err := build(ctx, req, false)
+	if err != nil {
+		return err
+	}
+	stderr := &limitedBuffer{limit: 64 << 10}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	configureHelperProcess(cmd)
+	cmd.WaitDelay = 2 * time.Second
+	if err := cmd.Run(); err != nil {
+		_, err = commandFailure(ctx, req, err, stderr.String())
+		return err
+	}
+	return nil
+}
+
+func commandFailure(ctx context.Context, req Request, runErr error, diag string) (int, error) {
 	if ctx.Err() != nil {
 		var stall *StallError
 		if errors.As(context.Cause(ctx), &stall) {
-			return res, stall
+			return 0, stall
 		}
-		return res, fmt.Errorf("%s: %w", describe(req), ctx.Err())
+		return 0, fmt.Errorf("%s: %w", describe(req), ctx.Err())
 	}
-	diag := stderr.String()
 	var exit *exec.ExitError
-	if errors.As(runErr, &exit) {
-		res.ExitCode = exit.ExitCode()
-	} else {
-		return res, fmt.Errorf("cannot start %s: %w", describe(req), runErr)
+	if !errors.As(runErr, &exit) {
+		return 0, fmt.Errorf("cannot start %s: %w", describe(req), runErr)
 	}
-	if req.Host != "" && res.ExitCode == 255 {
+	code := exit.ExitCode()
+	if req.Host != "" && code == 255 {
 		if needsAuthentication(diag) {
-			return res, &AuthRequiredError{Host: req.Host}
+			return code, &AuthRequiredError{Host: req.Host}
 		}
 		if t := classifySSHTransport(runErr, diag); t != nil {
-			return res, t
+			return code, t
 		}
 	}
 	if req.Sudo && sudoWantsPassword(diag) {
-		return res, ErrSudoPasswordRequired
+		return code, ErrSudoPasswordRequired
 	}
-	return res, &CommandError{ExitCode: res.ExitCode, Stderr: tail(Sanitize(diag), 1200)}
+	return code, &CommandError{ExitCode: code, Stderr: tail(Sanitize(diag), 1200)}
 }
 
 // watchStall calls fire once when last (unix nanoseconds) is older than

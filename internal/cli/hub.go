@@ -32,7 +32,7 @@ import (
 
 func hubCommand(o *options) *cobra.Command {
 	c := &cobra.Command{Use: "hub", Short: "Set up and inspect the longarm-hub you operate", Args: cobra.ArbitraryArgs, RunE: groupHelp}
-	c.AddCommand(hubSetupCommand(o), hubStatusCommand(o), hubPanelCommand(o), hubPanelUserCommand(o), hubPanelAccessCommand(o), hubBackupCommand(o), hubVMCommand(o), hubImportCommand(o), hubShareCommand(o))
+	c.AddCommand(hubSetupCommand(o), hubStatusCommand(o), hubLogsCommand(o), hubPanelCommand(o), hubPanelUserCommand(o), hubPanelAccessCommand(o), hubBackupCommand(o), hubVMCommand(o), hubImportCommand(o), hubShareCommand(o))
 	return c
 }
 
