@@ -54,7 +54,7 @@ To edit the whole config file instead: lazylongarm settings edit.`,
 			if err := o.load(); err != nil {
 				return err
 			}
-			p, ok := o.cfg.ForwardByName(args[0])
+			p, ok := scopedForward(o.cfg, args[0])
 			if !ok {
 				return usage("no saved forward %q (see lazylongarm forward ls)", args[0])
 			}
@@ -158,6 +158,9 @@ func (o *options) applyForwardEdit(cmd *cobra.Command, old, next config.Forward,
 		}
 	}
 	if err := o.cfg.Update(func(c *config.Config) error {
+		if err := checkForwardSnapshot(c, o.cfg, old.Name); err != nil {
+			return err
+		}
 		if !c.ReplaceForward(old.Name, next) {
 			return fmt.Errorf("no saved forward %q any more", old.Name)
 		}
@@ -195,10 +198,8 @@ func (o *options) restartForward(cmd *cobra.Command, oldClient *longarm.Client, 
 	if err := oldClient.ForwardStop(ctx, strconv.Itoa(old.LocalPort())); err != nil {
 		return fmt.Errorf("saved, but stopping the old forward failed: %w", err)
 	}
-	client, err := o.forwardClient(next.Hub)
-	if err != nil {
-		return err
-	}
+	// Config.Update reloads the whole file; keep the selected client.
+	client := oldClient
 	req := forward.Request{Worker: next.Worker, Remote: next.Remote, Local: next.LocalPort()}
 	pctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	p := forward.Preflight(pctx, forward.ClientDeps(client), req)

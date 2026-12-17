@@ -64,7 +64,7 @@ func (m *Model) openYank() {
 	y := yankMenu{worker: row.Name, ips: workerIPs(row)}
 	y.items = []yankItem{{"y", "Details", m.detailText()}}
 	if row.InHub && row.State != "revoked" && companion.ValidWorkerName(row.Name) == nil {
-		alias := companion.LongarmAlias(row.Name)
+		alias := companion.ScopedAlias(m.aliasHub(), row.Name)
 		y.items = append(y.items, yankItem{"c", "SSH config (no host key fetch)", ""}, yankItem{"a", "SSH alias", alias})
 	}
 	y.items = append(y.items, yankItem{"n", "Worker name", row.Name})
@@ -140,13 +140,16 @@ type sshConfigMsg struct {
 
 func (m *Model) exportSSHConfig(worker string) tea.Cmd {
 	m.copyGen++
-	gen, ctx, client := m.copyGen, m.opts.Ctx, m.client
+	gen, ctx, client, hubID := m.copyGen, m.opts.Ctx, m.client, m.aliasHub()
 	m.setStatus("pending", "exporting SSH config for "+worker+"…")
 	return func() tea.Msg {
 		out, err := client.Run(ctx, 10*time.Second, nil, "ssh-config", "--no-fetch", worker)
+		if err == nil && hubID != "" {
+			out, err = companion.ScopeAliases(out, hubID, client.ConfigDir)
+		}
 		if err == nil {
 			hosts := companion.AliasHosts(out)
-			if len(hosts) != 1 || hosts[0] != companion.LongarmAlias(worker) {
+			if len(hosts) != 1 || hosts[0] != companion.ScopedAlias(hubID, worker) {
 				err = fmt.Errorf("expected one Host entry for %s", worker)
 			}
 		}
@@ -156,19 +159,25 @@ func (m *Model) exportSSHConfig(worker string) tea.Cmd {
 
 func (m *Model) layoutYank(l *layout) {
 	y := m.yankMenu
-	w, h := min(l.w-2, 66), min(l.h-2, len(y.items)+2)
-	l.modal = theme.Rect{X: (l.w - w) / 2, Y: (l.h - h) / 2, W: w, H: h}
-	l.zones = []zone{{r: l.modal, kind: zModal}}
-	rows := max(0, h-2)
-	off := max(0, min(y.index-rows/2, len(y.items)-rows))
-	for i := off; i < min(len(y.items), off+rows); i++ {
+	m.layoutChoices(l, y.index, len(y.items), func(i int) string {
 		item := y.items[i]
 		line := item.label
 		if item.key != "y" && item.text != "" {
 			line += "  " + item.text
 		}
-		line = fmt.Sprintf("  %-2s %s", item.key, line)
-		if i == y.index {
+		return fmt.Sprintf("  %-2s %s", item.key, line)
+	})
+}
+
+func (m *Model) layoutChoices(l *layout, index, count int, label func(int) string) {
+	w, h := min(l.w-2, 66), min(l.h-2, count+2)
+	l.modal = theme.Rect{X: (l.w - w) / 2, Y: (l.h - h) / 2, W: w, H: h}
+	l.zones = []zone{{r: l.modal, kind: zModal}}
+	rows := max(0, h-2)
+	off := max(0, min(index-rows/2, count-rows))
+	for i := off; i < min(count, off+rows); i++ {
+		line := label(i)
+		if i == index {
 			line = m.th.Accent.Render("›" + line[1:])
 		}
 		l.modalLines = append(l.modalLines, line)

@@ -3,9 +3,15 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,6 +119,27 @@ func TestCompanionStatusSurvivesAListError(t *testing.T) {
 	}
 }
 
+func sshClientFixture(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &x509.Certificate{SerialNumber: big.NewInt(1)}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, pub, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := companion.WriteFileAtomic(filepath.Join(dir, "tls", "ca.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "hub.toml"), []byte(`address="other.example.com:7443"`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestDashboardSSHAliasIncomplete(t *testing.T) {
 	for _, tc := range []struct {
 		name, include       string
@@ -127,6 +154,7 @@ func TestDashboardSSHAliasIncomplete(t *testing.T) {
 			t.Setenv("HOME", home)
 			t.Setenv("USERPROFILE", home)
 			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			clientDir := sshClientFixture(t)
 			cfg := `default_hub = "first"
 [[hubs]]
 id = "first"
@@ -136,7 +164,7 @@ address = "first.example.com:7443"
 id = "other"
 mode = "public"
 address = "other.example.com:7443"
-config_dir = "other-client"
+config_dir = "` + clientDir + `"
 [companions.ssh]
 file = "~/.ssh/aliases.conf"
 include = "` + tc.include + `"
@@ -151,13 +179,13 @@ include = "` + tc.include + `"
 			}
 			fetchErr := errors.New("host key fetch failed")
 			root, o := New(Dependencies{Companion: tools, Longarm: func(_ context.Context, dir string, args ...string) ([]byte, error) {
-				if dir != "other-client" || strings.Join(args, " ") != "ssh-config worker-1" {
+				if dir != clientDir || strings.Join(args, " ") != "ssh-config worker-1" {
 					t.Errorf("unexpected client %q or args %v", dir, args)
 				}
 				if tc.fetchFails {
 					return nil, fetchErr
 				}
-				return []byte("Host longarm-worker-1\n  ProxyCommand longarm proxy worker-1\n"), nil
+				return []byte(fmt.Sprintf("Host longarm-worker-1\n  ProxyCommand longarm --config-dir %s proxy worker-1\n  HostKeyAlias longarm-worker-1\n  StrictHostKeyChecking yes\n  UserKnownHostsFile %s/known_hosts\n", dir, dir)), nil
 			}})
 			var status string
 			o.dashboardStatus = &status
@@ -266,5 +294,33 @@ func TestCompanionFerryUsageErrors(t *testing.T) {
 		if code != 2 || !strings.Contains(errOut, tc.want) {
 			t.Errorf("%v: exit %d, stderr %q; want 2 and %q", tc.args, code, errOut, tc.want)
 		}
+	}
+}
+
+func TestSSHConfigCheckOnly(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_STATE_HOME", home)
+	t.Setenv("LAZYLONGARM_CONFIG", filepath.Join(home, "settings.toml"))
+	if err := os.WriteFile(filepath.Join(home, "settings.toml"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, diag bytes.Buffer
+	n := 0
+	tools := companion.Tools{Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+		n++
+		if name != "ssh" || strings.Join(args, " ") != "-G -- longarm-build" {
+			t.Fatal(name, args)
+		}
+		return []byte("hostname longarm-build\n"), nil
+	}}
+	code := execute(context.Background(), []string{"companion", "ssh-config", "build", "--check", "--json"}, strings.NewReader(""), &out, &diag, Dependencies{Companion: tools})
+	if code != 1 || n != 1 || !strings.Contains(out.String(), `"status": "pending_manual"`) || !strings.Contains(diag.String(), "step-pending_manual") {
+		t.Fatalf("%d %d %s %s", code, n, out.String(), diag.String())
+	}
+	entries, err := os.ReadDir(home)
+	if err != nil || len(entries) != 1 {
+		t.Fatal(entries, err)
 	}
 }

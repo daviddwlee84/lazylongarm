@@ -74,36 +74,74 @@ func newline(content []byte) string {
 	return "\n"
 }
 
-// HasInclude reports whether content (the user's ssh config) includes
-// file through a top-level Include line: lazylongarm's block, a line the
-// user wrote, or a glob covering it (Include ~/.ssh/conf.d/*.conf). Include
-// lines inside a Host or Match block only apply there and do not count.
-func HasInclude(content []byte, file, home string) bool {
-	for l := range strings.SplitSeq(string(content), "\n") {
-		f := strings.Fields(strings.TrimSpace(l))
-		if len(f) == 0 || strings.HasPrefix(f[0], "#") {
-			continue
-		}
-		key := strings.ToLower(f[0])
-		if key == "host" || key == "match" {
-			return false
-		}
-		if key != "include" {
-			continue
-		}
-		for _, pat := range f[1:] {
-			pat = strings.Trim(pat, `"`)
-			if rest, ok := strings.CutPrefix(pat, "~/"); ok {
-				pat = filepath.Join(home, rest)
-			} else if !filepath.IsAbs(pat) {
-				pat = filepath.Join(home, ".ssh", pat) // relative to ~/.ssh, as OpenSSH reads it
-			}
-			if ok, _ := filepath.Match(filepath.Clean(pat), filepath.Clean(file)); ok {
-				return true
+// IncludeLocation is diagnostic only. ssh -G decides whether an alias works.
+type IncludeLocation struct {
+	Line      int
+	Block     string // Host or Match keyword, empty at top level
+	BlockLine int
+	Uncertain bool
+}
+
+func (loc IncludeLocation) Global() bool { return loc.Line != 0 && loc.Block == "" && !loc.Uncertain }
+
+// LocateInclude also notices a misplaced directive after a Host or Match.
+// Never echo Match arguments (they can contain arbitrary commands).
+func LocateInclude(content []byte, file, home string) IncludeLocation {
+	var block, unknown IncludeLocation
+	for i, l := range strings.Split(string(content), "\n") {
+		key, rest := sshDirective(l)
+		switch key {
+		case "host", "match":
+			block = IncludeLocation{Block: map[string]string{"host": "Host", "match": "Match"}[key], BlockLine: i + 1}
+		case "include":
+			loc := block
+			loc.Line = i + 1
+			for rest != "" && rest[0] != '#' {
+				var pat string
+				if rest[0] == '"' || rest[0] == '\'' {
+					var ok bool
+					pat, rest, ok = strings.Cut(rest[1:], rest[:1])
+					if !ok {
+						loc.Uncertain = true
+						unknown = loc
+						break
+					}
+				} else if j := strings.IndexAny(rest, " \t"); j >= 0 {
+					pat, rest = rest[:j], rest[j:]
+				} else {
+					pat, rest = rest, ""
+				}
+				rest = strings.TrimSpace(rest)
+				if restPath, ok := strings.CutPrefix(pat, "~/"); ok {
+					pat = filepath.Join(home, restPath)
+				} else if !filepath.IsAbs(pat) {
+					pat = filepath.Join(home, ".ssh", pat)
+				}
+				ok, err := filepath.Match(filepath.Clean(pat), filepath.Clean(file))
+				if err != nil || strings.ContainsAny(pat, "%$\\") {
+					unknown = loc
+					unknown.Uncertain = true
+				} else if ok {
+					return loc
+				}
 			}
 		}
 	}
-	return false
+	return unknown
+}
+
+func sshDirective(line string) (key, value string) {
+	line = strings.TrimSpace(line)
+	i := strings.IndexAny(line, " \t=")
+	if i < 0 {
+		return strings.ToLower(line), ""
+	}
+	return strings.ToLower(line[:i]), strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line[i:]), "="))
+}
+
+// HasInclude counts only top-level directives.
+func HasInclude(content []byte, file, home string) bool {
+	return LocateInclude(content, file, home).Global()
 }
 
 // InjectInclude puts the marked Include block at the very top of content:
@@ -237,15 +275,15 @@ func (t Tools) ProxyCommand(ctx context.Context, host string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for l := range strings.SplitSeq(string(out), "\n") {
-		if k, v, ok := strings.Cut(strings.TrimSpace(l), " "); ok && strings.EqualFold(k, "proxycommand") {
-			if v == "none" {
-				return "", nil
-			}
-			return v, nil
+	return proxyCommand(out), nil
+}
+func proxyCommand(out []byte) string {
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if k, v := sshDirective(line); k == "proxycommand" && v != "none" {
+			return v
 		}
 	}
-	return "", nil
+	return ""
 }
 
 // ResolvesThroughLongarm reports whether a ProxyCommand reaches worker
@@ -260,14 +298,18 @@ func ResolvesThroughLongarm(proxy, worker string) bool {
 	return false
 }
 
-// ChezmoiManaged reports whether chezmoi manages path (then editing the
-// target would be undone, or show as drift, at the next `chezmoi apply`).
-func (t Tools) ChezmoiManaged(ctx context.Context, path string) bool {
+// ChezmoiSource distinguishes create-only seeds from continuously managed files.
+// A failed query is not permission to edit a potentially managed file.
+func (t Tools) ChezmoiSource(ctx context.Context, path string) (managed, createOnly, unknown bool) {
 	if !t.Available("chezmoi") {
-		return false
+		return false, false, false
 	}
-	_, err := t.Run(ctx, "chezmoi", "source-path", "--", path)
-	return err == nil
+	out, err := t.Run(ctx, "chezmoi", "source-path", "--", path)
+	src := strings.TrimSpace(string(out))
+	if err != nil || src == "" {
+		return false, false, true
+	}
+	return true, strings.HasPrefix(filepath.Base(src), "create_"), false
 }
 
 // WriteFileAtomic writes data through a temporary file in the same

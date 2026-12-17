@@ -161,3 +161,29 @@ func TestFindLongarm(t *testing.T) {
 		t.Fatal("ViaLongarm")
 	}
 }
+
+func TestScopedAliasRejectsAmbiguousRoute(t *testing.T) {
+	legacy := []byte(strings.ReplaceAll(genW1, "worker-1", "team-build"))
+	if _, err := CheckStoredAlias(legacy, "team", "build", "/client"); err == nil {
+		t.Fatal("accepted legacy alias collision")
+	}
+	if _, err := ScopeAliases([]byte(genW1), "team", "/client"); err == nil {
+		t.Fatal("accepted unrelated client route")
+	}
+	if _, ok := FindScopedLongarm([]Remote{{Target: "longarm-build"}, {Target: "longarm ssh build --"}}, "team", "build"); ok {
+		t.Fatal("accepted unscoped route")
+	}
+	if _, ok := FindScopedLongarm([]Remote{{Target: "longarm-team-build"}}, "team", "build"); !ok {
+		t.Fatal("missed scoped alias")
+	}
+}
+
+func TestLocateInclude(t *testing.T) {
+	got := LocateInclude([]byte("# comment\r\nMatch host example\r\nInclude=\"~/.ssh/lazylongarm/*.conf\" # note\r\n"), testFile, testHome)
+	if got.Global() || got.Line != 3 || got.Block != "Match" || got.BlockLine != 2 {
+		t.Fatal(got)
+	}
+	if !LocateInclude([]byte("Include ${CONFIG}/longarm.conf\n"), testFile, testHome).Uncertain {
+		t.Fatal("assumed a dynamic Include was absent")
+	}
+}

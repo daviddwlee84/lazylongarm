@@ -32,6 +32,7 @@ const (
 
 // Config is the whole file.
 type Config struct {
+	ActiveHub  string     `toml:"-" json:"-"` // runtime selection; never change the saved default implicitly
 	DefaultHub string     `toml:"default_hub,omitempty"`
 	Hubs       []Hub      `toml:"hubs,omitempty"`
 	Targets    []Target   `toml:"targets,omitempty"`
@@ -326,13 +327,21 @@ func (c *Config) Validate() error {
 	return validateForwards(c.Forwards, hubs)
 }
 
-// Hub returns the hub with id, or the default hub when id is empty.
+// DefaultID is independent of temporary selections, including for legacy entries.
+func (c *Config) DefaultID() string {
+	if c.DefaultHub == "" && len(c.Hubs) > 0 {
+		return c.Hubs[0].ID
+	}
+	return c.DefaultHub
+}
+
+// Hub returns an explicit hub, the active selection, or the stored default.
 func (c *Config) Hub(id string) (*Hub, bool) {
 	if id == "" {
-		id = c.DefaultHub
+		id = c.ActiveHub
 	}
-	if id == "" && len(c.Hubs) > 0 {
-		id = c.Hubs[0].ID
+	if id == "" {
+		id = c.DefaultID()
 	}
 	for i := range c.Hubs {
 		if c.Hubs[i].ID == id {
@@ -340,6 +349,44 @@ func (c *Config) Hub(id string) (*Hub, bool) {
 		}
 	}
 	return nil, false
+}
+
+// InScope treats a missing owner as the saved default, not the active override.
+func (c *Config) InScope(owner string) bool {
+	if len(c.Hubs) < 2 {
+		return true
+	}
+	if owner == "" {
+		owner = c.DefaultID()
+	}
+	h, ok := c.Hub("")
+	return ok && h.ID == owner
+}
+
+func (c *Config) ScopedTargets() []Target {
+	if len(c.Hubs) < 2 {
+		return c.Targets
+	}
+	var out []Target
+	for _, t := range c.Targets {
+		if c.InScope(t.Hub) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func (c *Config) ScopedForwards() []Forward {
+	if len(c.Hubs) < 2 {
+		return c.Forwards
+	}
+	var out []Forward
+	for _, f := range c.Forwards {
+		if c.InScope(f.Hub) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // UpsertHub inserts or replaces h by ID; the first hub becomes the default.
@@ -355,7 +402,7 @@ func (c *Config) UpsertHub(h Hub) {
 	}
 	c.Hubs = append(c.Hubs, h)
 	if c.DefaultHub == "" {
-		c.DefaultHub = h.ID
+		c.DefaultHub = c.Hubs[0].ID
 	}
 }
 
@@ -383,11 +430,36 @@ func (c *Config) RemoveHub(id string) {
 	}
 }
 
+// CheckTargetOwner runs before enrollment and again on the locked config.
+func (c *Config) CheckTargetOwner(id, hub string) error {
+	for _, old := range c.Targets {
+		if old.ID != id {
+			continue
+		}
+		owner := old.Hub
+		if owner == "" {
+			owner = c.DefaultID()
+		}
+		if owner != "" && owner != hub {
+			return fmt.Errorf("target id %q belongs to hub %q, not %q; use a different target id", id, owner, hub)
+		}
+	}
+	return nil
+}
+
 // UpsertTarget inserts or replaces t by ID. Replacing keeps the original
 // added_at, client name and the companion state when t leaves them empty, so
 // rerunning `worker add` does not forget what `peer add`, `companion
 // dotfiles` or `companion ferry setup` recorded.
-func (c *Config) UpsertTarget(t Target) {
+func (c *Config) UpsertTarget(t Target) error {
+	if t.Hub == "" {
+		if h, ok := c.Hub(""); ok {
+			t.Hub = h.ID
+		}
+	}
+	if err := c.CheckTargetOwner(t.ID, t.Hub); err != nil {
+		return err
+	}
 	for i := range c.Targets {
 		if c.Targets[i].ID == t.ID {
 			old := c.Targets[i]
@@ -404,7 +476,7 @@ func (c *Config) UpsertTarget(t Target) {
 				t.FerryVersion, t.FerryBackends, t.FerryCheckedAt = old.FerryVersion, old.FerryBackends, old.FerryCheckedAt
 			}
 			c.Targets[i] = t
-			return
+			return nil
 		}
 	}
 	if t.AddedAt == "" {
@@ -412,12 +484,13 @@ func (c *Config) UpsertTarget(t Target) {
 	}
 	c.Targets = append(c.Targets, t)
 	sort.SliceStable(c.Targets, func(i, j int) bool { return c.Targets[i].ID < c.Targets[j].ID })
+	return nil
 }
 
 // TargetByName finds a target by id or name.
 func (c *Config) TargetByName(name string) (*Target, bool) {
 	for i := range c.Targets {
-		if c.Targets[i].ID == name || c.Targets[i].Name == name {
+		if c.InScope(c.Targets[i].Hub) && (c.Targets[i].ID == name || c.Targets[i].Name == name) {
 			return &c.Targets[i], true
 		}
 	}
@@ -427,7 +500,7 @@ func (c *Config) TargetByName(name string) (*Target, bool) {
 // TargetByHost finds the target managed through sshHost ("" = local).
 func (c *Config) TargetByHost(sshHost string) (*Target, bool) {
 	for i := range c.Targets {
-		if c.Targets[i].SSHHost == sshHost {
+		if c.InScope(c.Targets[i].Hub) && c.Targets[i].SSHHost == sshHost {
 			return &c.Targets[i], true
 		}
 	}
@@ -455,6 +528,7 @@ func (c *Config) Update(mutate func(*Config) error) error {
 	case err != nil:
 		return err
 	}
+	fresh.ActiveHub = c.ActiveHub
 	if err := mutate(fresh); err != nil {
 		return err
 	}

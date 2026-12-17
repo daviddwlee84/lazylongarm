@@ -177,6 +177,8 @@ func classify(err error, s *Step, ctx context.Context) (Status, string, string) 
 		return NeedsAuth, err.Error(), "ssh " + auth.Host
 	case errors.As(err, &sudo):
 		return NeedsSudo, err.Error(), hint
+	case errors.Is(err, ErrPendingManual):
+		return PendingManual, err.Error(), hint
 	case errors.As(err, &unknown):
 		return Unknown, err.Error(), hint
 	case ctx.Err() != nil && !s.Idempotent:

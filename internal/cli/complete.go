@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"slices"
 	"strings"
 
@@ -87,13 +88,17 @@ func (o *options) completeHubID(_ *cobra.Command, _ []string, _ string) ([]cobra
 // completeMachines completes fleet machines (remote targets by name), any
 // number of them. With workers it offers their Longarm worker names instead.
 func (o *options) completeMachines(workers bool) completeFunc {
-	return func(_ *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	return func(cmd *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
 		cfg := o.completionConfig()
 		if cfg == nil {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 		var pairs [][2]string
-		for _, t := range cfg.Targets {
+		cfg.ActiveHub = os.Getenv("LAZYLONGARM_HUB")
+		if f := cmd.Flags().Lookup("hub"); f != nil && f.Changed {
+			cfg.ActiveHub = f.Value.String()
+		}
+		for _, t := range cfg.ScopedTargets() {
 			if t.SSHHost == "" {
 				continue
 			}

@@ -23,6 +23,9 @@ const (
 // reach Workers through `longarm proxy`.
 type SSHConfigRequest struct {
 	Workers    []string
+	HubID      string // set only for multiple hubs
+	ConfigDir  string
+	CheckOnly  bool
 	File       string // the alias file lazylongarm owns
 	UserConfig string // ~/.ssh/config
 	Home       string // for the ~ form of the Include line
@@ -31,9 +34,12 @@ type SSHConfigRequest struct {
 
 // SSHConfigState is read before planning.
 type SSHConfigState struct {
-	Resolves       map[string]bool // worker → ssh -G already resolves its alias through longarm
-	IncludePresent bool            // ~/.ssh/config already includes File (our block or the user's own line)
-	ChezmoiManaged bool            // chezmoi manages ~/.ssh/config
+	Resolves                  map[string]bool // worker → ssh -G already resolves its alias through longarm
+	Stored                    map[string]bool
+	Location                  companion.IncludeLocation
+	CreateOnly, UnknownSource bool
+	IncludePresent            bool // ~/.ssh/config already includes File (our block or the user's own line)
+	ChezmoiManaged            bool // chezmoi manages ~/.ssh/config
 }
 
 // SSHConfigDeps runs the tools the steps need.
@@ -44,20 +50,43 @@ type SSHConfigDeps struct {
 
 // ReadSSHConfigState checks what ssh resolves and what ~/.ssh/config has.
 func ReadSSHConfigState(ctx context.Context, req SSHConfigRequest, tools companion.Tools) (SSHConfigState, error) {
-	st := SSHConfigState{Resolves: map[string]bool{}}
-	for _, w := range req.Workers {
-		proxy, err := tools.ProxyCommand(ctx, companion.LongarmAlias(w))
-		if err != nil {
-			return st, fmt.Errorf("ssh -G %s: %w", companion.LongarmAlias(w), err)
+	st := SSHConfigState{Resolves: map[string]bool{}, Stored: map[string]bool{}}
+	if req.HubID != "" && companion.ValidWorkerName(req.HubID) != nil {
+		return st, fmt.Errorf("invalid SSH hub id %q", req.HubID)
+	}
+	var old []byte
+	if !req.CheckOnly {
+		var err error
+		old, err = os.ReadFile(req.File)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return st, err
 		}
-		st.Resolves[w] = companion.ResolvesThroughLongarm(proxy, w)
+	}
+	for _, w := range req.Workers {
+		if err := companion.ValidWorkerName(w); err != nil {
+			return st, err
+		}
+		ok, err := tools.AliasResolves(ctx, req.HubID, w, req.ConfigDir)
+		if err != nil {
+			return st, err
+		}
+		st.Resolves[w] = ok
+		if !ok && !req.CheckOnly {
+			st.Stored[w], err = companion.CheckStoredAlias(old, req.HubID, w, req.ConfigDir)
+			if err != nil {
+				return st, err
+			}
+		}
 	}
 	data, err := os.ReadFile(req.UserConfig)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return st, err
 	}
-	st.IncludePresent = companion.HasInclude(data, req.File, req.Home)
-	st.ChezmoiManaged = tools.ChezmoiManaged(ctx, req.UserConfig)
+	st.Location = companion.LocateInclude(data, req.File, req.Home)
+	st.IncludePresent = st.Location.Global()
+	if !req.CheckOnly && !st.IncludePresent {
+		st.ChezmoiManaged, st.CreateOnly, st.UnknownSource = tools.ChezmoiSource(ctx, req.UserConfig)
+	}
 	return st, nil
 }
 
@@ -85,14 +114,17 @@ func addSSHConfigSteps(p *plan.Plan, req SSHConfigRequest, st SSHConfigState, de
 	default:
 		return fmt.Errorf("--include must be auto, yes or no, not %q", req.Include)
 	}
-	var missing, aliases []string
+	var missing, aliases, generate []string
 	for _, w := range req.Workers {
 		if err := companion.ValidWorkerName(w); err != nil {
 			return err
 		}
-		aliases = append(aliases, companion.LongarmAlias(w))
+		aliases = append(aliases, companion.ScopedAlias(req.HubID, w))
 		if !st.Resolves[w] {
 			missing = append(missing, w)
+			if !st.Stored[w] {
+				generate = append(generate, w)
+			}
 		}
 	}
 	line := companion.IncludeLine(req.File, req.Home)
@@ -104,50 +136,89 @@ func addSSHConfigSteps(p *plan.Plan, req SSHConfigRequest, st SSHConfigState, de
 	p.Summary = append(p.Summary, [2]string{"alias file", req.File})
 	missingAliases := make([]string, len(missing))
 	for i, w := range missing {
-		missingAliases[i] = companion.LongarmAlias(w)
+		missingAliases[i] = companion.ScopedAlias(req.HubID, w)
 	}
 
-	p.Steps = append(p.Steps, plan.Step{
-		ID:         "ssh-aliases",
-		Title:      "Write Longarm ssh aliases to " + req.File,
-		Idempotent: true,
-		Actions: []plan.Action{{Where: "local", Display: "longarm ssh-config " + strings.Join(missing, " ") + "  → merged into " + req.File +
-			"\n(also records the workers' sshd host keys, fetched over mTLS, in Longarm's known_hosts)"}},
-		Apply: func(ctx context.Context, env *plan.Env) error {
-			out, err := deps.Longarm(ctx, append([]string{"ssh-config"}, missing...)...)
-			if err != nil {
-				return err
-			}
-			got := map[string]bool{}
-			for _, h := range companion.AliasHosts(out) {
-				got[h] = true
-			}
-			for _, a := range missingAliases {
-				if !got[a] {
-					return fmt.Errorf("longarm ssh-config printed no entry for %s", a)
+	if len(generate) > 0 && !req.CheckOnly {
+		p.Steps = append(p.Steps, plan.Step{
+			ID:         "ssh-aliases",
+			Title:      "Write Longarm ssh aliases to " + req.File,
+			Idempotent: true,
+			Actions: []plan.Action{{Where: "local", Display: "longarm ssh-config " + strings.Join(generate, " ") + "  → merged into " + req.File +
+				"\n(also records the workers' sshd host keys, fetched over mTLS, in Longarm's known_hosts)"}},
+			Apply: func(ctx context.Context, env *plan.Env) error {
+				out, err := deps.Longarm(ctx, append([]string{"ssh-config"}, generate...)...)
+				if err != nil {
+					return err
 				}
-			}
-			old, err := os.ReadFile(req.File)
-			if err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-			return companion.WriteFileAtomic(req.File, companion.MergeAliases(old, out), 0o600, 0o700)
-		},
-	})
-
-	inject := !st.IncludePresent
+				out, err = companion.ScopeAliases(out, req.HubID, req.ConfigDir)
+				if err != nil {
+					return err
+				}
+				got := map[string]bool{}
+				for _, h := range companion.AliasHosts(out) {
+					got[h] = true
+				}
+				if len(got) != len(generate) {
+					return fmt.Errorf("unexpected alias count from longarm ssh-config")
+				}
+				for _, w := range generate {
+					a := companion.ScopedAlias(req.HubID, w)
+					if !got[a] {
+						return fmt.Errorf("longarm ssh-config printed no entry for %s", a)
+					}
+				}
+				old, err := os.ReadFile(req.File)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+				for _, w := range generate {
+					if _, err := companion.CheckStoredAlias(old, req.HubID, w, req.ConfigDir); err != nil {
+						return err
+					}
+				}
+				return companion.WriteFileAtomic(req.File, companion.MergeAliases(old, out), 0o600, 0o700)
+			},
+		})
+	}
+	hint := fmt.Sprintf("place `%s` at the top of %s before any Host or Match; or rerun with --include yes", line, req.UserConfig)
+	loc := st.Location
+	if loc.Uncertain {
+		hint = fmt.Sprintf("check the Include at %s:%d; %s", req.UserConfig, loc.Line, hint)
+	} else if loc.Block != "" {
+		hint = fmt.Sprintf("Include at %s:%d is inside %s (line %d); %s", req.UserConfig, loc.Line, loc.Block, loc.BlockLine, hint)
+	}
+	inject := !st.IncludePresent && !req.CheckOnly
 	switch {
 	case st.IncludePresent:
 		p.Summary = append(p.Summary, [2]string{"~/.ssh/config", "already includes the alias file"})
 	case req.Include == IncludeNo:
 		inject = false
-		p.Warnings = append(p.Warnings, fmt.Sprintf("--include no: add this line at the top of %s yourself (before any Host block):\n    %s", req.UserConfig, line))
-	case req.Include == IncludeAuto && st.ChezmoiManaged:
-		inject = false
-		p.Warnings = append(p.Warnings, fmt.Sprintf("chezmoi manages %s, so lazylongarm leaves it alone (chezmoi apply would undo the edit). Add this line at the top of its source (`chezmoi edit %s`), then `chezmoi apply`:\n    %s\n  or pass --include yes to edit the file anyway", req.UserConfig, req.UserConfig, line))
+		hint = "--include no: " + hint
+	case req.Include == IncludeAuto:
+		switch {
+		case st.UnknownSource:
+			inject = false
+			hint = "could not confirm chezmoi ownership; " + hint
+		case st.CreateOnly:
+			inject = false
+			hint = "chezmoi only seeds this file; " + hint
+		case st.ChezmoiManaged:
+			inject = false
+			hint = "chezmoi manages this file: edit its source and apply; " + hint
+		case loc.Line != 0:
+			inject = false
+		}
+	}
+	if !st.IncludePresent && (!inject || loc.Line != 0) {
+		p.Warnings = append(p.Warnings, hint)
 	}
 	if inject {
-		p.Summary = append(p.Summary, [2]string{"~/.ssh/config", "gets a marked Include block at the top (undo: lazylongarm companion ssh-config --remove)"})
+		undo := "lazylongarm companion ssh-config --remove"
+		if req.HubID != "" {
+			undo += " --all-hubs"
+		}
+		p.Summary = append(p.Summary, [2]string{"~/.ssh/config", "gets a marked Include block at the top (remove entire alias file: " + undo + ")"})
 		p.Steps = append(p.Steps, plan.Step{
 			ID:         "ssh-include",
 			Title:      "Include the alias file from " + req.UserConfig,
@@ -174,13 +245,24 @@ func addSSHConfigSteps(p *plan.Plan, req SSHConfigRequest, st SSHConfigState, de
 		Actions:  []plan.Action{{Where: "local", Display: "ssh -G <alias>: ProxyCommand longarm … proxy <worker>"}},
 		Apply: func(ctx context.Context, env *plan.Env) error {
 			for _, w := range missing {
-				proxy, err := deps.Tools.ProxyCommand(ctx, companion.LongarmAlias(w))
-				if err != nil {
-					return err
+				ok := st.Resolves[w]
+				if !req.CheckOnly {
+					var err error
+					ok, err = deps.Tools.AliasResolves(ctx, req.HubID, w, req.ConfigDir)
+					if err != nil {
+						return err
+					}
 				}
-				if !companion.ResolvesThroughLongarm(proxy, w) {
-					return plan.WithFix(fmt.Errorf("ssh does not resolve %s through longarm (ProxyCommand %q)", companion.LongarmAlias(w), proxy),
-						fmt.Sprintf("add `%s` at the top of %s (before any Host block), or rerun with --include yes", line, req.UserConfig))
+				if !ok {
+					alias := companion.ScopedAlias(req.HubID, w)
+					if !st.IncludePresent && !inject {
+						check := "lazylongarm companion ssh-config --check "
+						if req.HubID != "" {
+							check += "--hub " + req.HubID + " "
+						}
+						return plan.WithFix(fmt.Errorf("%w for %s", plan.ErrPendingManual, alias), hint+". Verify: "+check+strings.Join(req.Workers, " "))
+					}
+					return plan.WithFix(fmt.Errorf("ssh does not resolve %s through longarm", alias), "inspect ssh -G "+alias+" and conflicting SSH rules")
 				}
 			}
 			return nil
@@ -193,8 +275,12 @@ func addSSHConfigSteps(p *plan.Plan, req SSHConfigRequest, st SSHConfigState, de
 // marked block in ~/.ssh/config and the alias file. An Include line the
 // user wrote themselves stays.
 func BuildCompanionSSHConfigRemove(req SSHConfigRequest) *plan.Plan {
-	p := &plan.Plan{Kind: "companion-ssh-config-remove", Key: "local", Title: "Remove lazylongarm's Longarm ssh aliases"}
-	p.Summary = append(p.Summary, [2]string{"alias file", req.File}, [2]string{"~/.ssh/config", "the marked lazylongarm block only; the rest is left as it is"})
+	p := &plan.Plan{Kind: "companion-ssh-config-remove", Key: "local", Title: "Remove ALL Longarm ssh aliases in this file (all hubs)"}
+	rootEdit := "the marked lazylongarm block only; the rest is left as it is"
+	if req.Include == IncludeNo {
+		rootEdit = "unchanged (--include no)"
+	}
+	p.Summary = append(p.Summary, [2]string{"alias file", req.File}, [2]string{"~/.ssh/config", rootEdit})
 	p.Warnings = append(p.Warnings, "hc/herdr machines registered as longarm-<worker> stop connecting; remove them there (hc machine rm, herdr machine remove)")
 	hasBlock := func() (bool, error) {
 		data, err := os.ReadFile(req.UserConfig)
@@ -235,6 +321,9 @@ func BuildCompanionSSHConfigRemove(req SSHConfigRequest) *plan.Plan {
 				return nil
 			},
 		})
+	if req.Include == IncludeNo {
+		p.Steps = p.Steps[1:]
+	}
 	return p
 }
 

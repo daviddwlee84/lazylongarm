@@ -107,8 +107,10 @@ func BuildCompanionRemotes(req RemotesRequest, deps RemotesDeps) (*plan.Plan, er
 		for _, t := range req.Targets {
 			host, find := t.SSHHost, func(l []companion.Remote) (companion.Remote, bool) { return companion.Find(l, t.SSHHost, t.Name) }
 			if longarm {
-				host = companion.LongarmAlias(t.Worker)
-				find = func(l []companion.Remote) (companion.Remote, bool) { return companion.FindLongarm(l, t.Worker) }
+				host = companion.ScopedAlias(req.SSH.HubID, t.Worker)
+				find = func(l []companion.Remote) (companion.Remote, bool) {
+					return companion.FindScopedLongarm(l, req.SSH.HubID, t.Worker)
+				}
 			}
 			match := func(l []companion.Remote) bool { _, ok := find(l); return ok }
 			if r, ok := find(list); ok {
@@ -120,14 +122,18 @@ func BuildCompanionRemotes(req RemotesRequest, deps RemotesDeps) (*plan.Plan, er
 			}
 			if longarm {
 				if r, ok := companion.Find(list, t.SSHHost, t.Name); ok {
-					if !req.Switch {
+					if !req.Switch || (req.SSH.HubID != "" && r.ViaLongarm()) {
 						other = append(other, fmt.Sprintf("%s (as %s)", t.Name, r.Target))
 						continue
 					}
 					p.Steps = append(p.Steps, forgetStep(tool, t.Name, r))
 				}
 			}
-			p.Steps = append(p.Steps, remoteStep(tool, t.Name, host, match, deps.Tools))
+			name := t.Name
+			if longarm && req.SSH.HubID != "" {
+				name = host
+			}
+			p.Steps = append(p.Steps, remoteStep(tool, name, host, match, deps.Tools))
 		}
 		state := fmt.Sprintf("%d machines known", len(list))
 		if len(present) > 0 {

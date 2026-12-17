@@ -276,8 +276,7 @@ if [ "$5" = force ]; then "$1" join "$2" "$code" --ca-fingerprint "$3" --name "$
 			// Re-read under the lock, like worker add: another command may
 			// have recorded to the config while this one was running.
 			if err := deps.Config.Update(func(c *config.Config) error {
-				c.UpsertTarget(t)
-				return nil
+				return c.UpsertTarget(t)
 			}); err != nil {
 				return err
 			}

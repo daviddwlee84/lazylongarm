@@ -19,6 +19,7 @@ import (
 	"github.com/daviddwlee84/lazylongarm/internal/companion"
 	"github.com/daviddwlee84/lazylongarm/internal/config"
 	"github.com/daviddwlee84/lazylongarm/internal/connection"
+	"github.com/daviddwlee84/lazylongarm/internal/hubshare"
 	"github.com/daviddwlee84/lazylongarm/internal/longarm"
 	"github.com/daviddwlee84/lazylongarm/internal/plan"
 	"github.com/daviddwlee84/lazylongarm/internal/wizard"
@@ -67,6 +68,7 @@ type Dependencies struct {
 
 type options struct {
 	configPath      string
+	hubID           string
 	json            bool
 	color           string
 	deps            Dependencies
@@ -188,11 +190,22 @@ operating guide with --skill.`,
 	// Forms follow --color (and NO_COLOR in auto). No subcommand defines its
 	// own persistent pre-run, so this one runs for every command.
 	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+		// Existing leaf --hub flags shadow the persistent flag in Cobra.
+		if f := cmd.Flags().Lookup("hub"); f != nil && f.Changed {
+			o.hubID = f.Value.String()
+			if o.hubID == "" {
+				return usage("--hub needs a hub id")
+			}
+		} else {
+			o.hubID = os.Getenv("LAZYLONGARM_HUB")
+		}
 		cmd.SetContext(wizard.WithColor(cmd.Context(), o.colorEnabled(cmd.OutOrStdout())))
 		return nil
 	}
 	root.SetVersionTemplate("lazylongarm {{.Version}}\n")
 	pf := root.PersistentFlags()
+	pf.StringVar(&o.hubID, "hub", "", "client hub for this command or dashboard (env LAZYLONGARM_HUB, then default_hub)")
+	_ = root.RegisterFlagCompletionFunc("hub", o.completeHubID)
 	pf.StringVar(&o.configPath, "config", "", "config file (env LAZYLONGARM_CONFIG; default $XDG_CONFIG_HOME/lazylongarm/config.toml)")
 	pf.BoolVar(&o.json, "json", false, "machine-readable output (never prompts)")
 	pf.StringVar(&o.color, "color", "auto", "auto | always | never (NO_COLOR is honored in auto)")
@@ -203,6 +216,21 @@ operating guide with --skill.`,
 }
 
 func (o *options) load() error {
+	if o.cfg != nil {
+		return nil
+	}
+	if err := o.loadConfig(); err != nil {
+		return err
+	}
+	if err := hubshare.SelectClient(o.cfg, o.hubID); err != nil {
+		o.cfg = nil
+		return usage("%v", err)
+	}
+	return nil
+}
+
+// loadConfig keeps inspection and repair available even with a broken selection.
+func (o *options) loadConfig() error {
 	if o.cfg != nil {
 		return nil
 	}

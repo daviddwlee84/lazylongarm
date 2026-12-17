@@ -220,7 +220,7 @@ func (o *options) buildMachine(ctx context.Context, f *workerAddFlags, req flows
 
 // knownTarget is the saved target of this SSH host (or of this machine).
 func knownTarget(cfg *config.Config, host string, local bool) (config.Target, bool) {
-	for _, t := range cfg.Targets {
+	for _, t := range cfg.ScopedTargets() {
 		if (host != "" && t.SSHHost == host) || (local && host == "" && t.SSHHost == "") {
 			if t.Service == flows.ServiceSystem || t.Service == flows.ServiceUser {
 				return t, true
@@ -345,7 +345,7 @@ func (o *options) workerAddWizard(cmd *cobra.Command, f *workerAddFlags) error {
 			const localChoice = "\x00local"
 			choices := []wizard.Choice{{Value: localChoice, Label: "this machine"}}
 			known := map[string]bool{}
-			for _, t := range o.cfg.Targets {
+			for _, t := range o.cfg.ScopedTargets() {
 				if t.SSHHost != "" {
 					known[t.SSHHost] = true
 				}

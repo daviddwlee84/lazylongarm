@@ -185,6 +185,8 @@ func (m *Model) layout() layout {
 	l.zones = append(l.zones, zone{r: theme.Rect{X: l.tailX, Y: fy, W: ansi.StringWidth("? help"), H: 1}, kind: zHelp})
 
 	switch m.overlay {
+	case "hubs":
+		m.layoutChoices(&l, m.hubIndex, len(m.cfg.Hubs), m.hubChoice)
 	case "yank":
 		m.layoutYank(&l)
 	case "help":
@@ -253,6 +255,8 @@ func (m *Model) View() tea.View {
 	lines = append(lines, m.body(l)...)
 	lines = append(lines, m.statusLine(), m.footer(l))
 	switch m.overlay {
+	case "hubs":
+		lines = m.th.Overlay(lines, m.hubBox(l), l.modal.X, l.modal.Y)
 	case "yank":
 		lines = m.th.Overlay(lines, m.yankBox(l), l.modal.X, l.modal.Y)
 	case "help":
@@ -276,7 +280,11 @@ func (m *Model) header() string {
 	badge := t.Badge.Render(" lazylongarm ")
 	left := badge + " " + t.Warn.Render("no hub yet — press 3, then S to set one up (I to import one)")
 	if m.hub != nil {
-		left = badge + " " + t.Muted.Render("hub ") + t.Bold.Render(m.hub.ID) + t.Muted.Render(" · "+m.hub.Address)
+		left = badge + " " + t.Muted.Render("hub ") + t.Bold.Render(m.hub.ID)
+		if len(m.cfg.Hubs) > 1 {
+			left += t.Muted.Render(" · default "+m.cfg.DefaultID()+" · ") + t.Key.Render("H") + " switch"
+		}
+		left += t.Muted.Render(" · " + m.hub.Address)
 	}
 	var right []string
 	if m.whoami != nil {
@@ -825,6 +833,9 @@ func (m *Model) helpLines() []string {
 			line = "  " + t.Muted.Render(pad(strings.Join(a.keys, "/"), 12)+" "+a.label+"  (not available here)")
 		}
 		lines = append(lines, line)
+	}
+	if m.cfg != nil && len(m.cfg.Hubs) > 1 {
+		lines = append(lines, k("H", "switch hub for this dashboard; D saves the current hub as default"))
 	}
 	lines = append(lines, "", t.Accent.Render("Navigation"),
 		k("1 2 3", "switch tab (also ←/→, h/l)"),

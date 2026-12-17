@@ -46,7 +46,7 @@ the [companions.dotfiles] table of lazylongarm's config; ssh-config settings in
 // remoteTargets are the configured machines reached over SSH.
 func (o *options) remoteTargets() []config.Target {
 	var out []config.Target
-	for _, t := range o.cfg.Targets {
+	for _, t := range o.cfg.ScopedTargets() {
 		if t.SSHHost != "" {
 			out = append(out, t)
 		}
@@ -221,7 +221,7 @@ backend, whether it is signed in (never which account).`,
 				for _, tool := range companion.RemoteTools {
 					list, ok := lists[tool]
 					r, found := companion.Find(list, t.SSHHost, t.Name)
-					lr, viaLongarm := companion.FindLongarm(list, targetWorker(t))
+					lr, viaLongarm := companion.FindScopedLongarm(list, o.aliasHub(""), targetWorker(t))
 					switch {
 					case listErrs[tool] != nil:
 						rows[i].Remotes[tool] = "error"
@@ -419,7 +419,7 @@ so reruns are safe.`,
 			unregistered := func(t config.Target) bool {
 				for _, list := range lists {
 					if viaLongarm {
-						if _, ok := companion.FindLongarm(list, targetWorker(t)); !ok {
+						if _, ok := companion.FindScopedLongarm(list, o.aliasHub(hubID), targetWorker(t)); !ok {
 							return true
 						}
 					} else if _, ok := companion.Find(list, t.SSHHost, t.Name); !ok {
@@ -447,6 +447,9 @@ so reruns are safe.`,
 				}
 				st, err := flows.ReadSSHConfigState(cmd.Context(), sreq, o.deps.Companion)
 				if err != nil {
+					return err
+				}
+				if err := o.chooseInclude(cmd, ao, &sreq, st); err != nil {
 					return err
 				}
 				req.SSH, deps.SSH, deps.SSHState = sreq, sdeps, st
@@ -501,6 +504,42 @@ func (o *options) runLocalPlan(cmd *cobra.Command, p *plan.Plan, ao applyOptions
 
 // ---- companion ssh-config ----
 
+func (o *options) aliasHub(id string) string {
+	if len(o.cfg.Hubs) > 1 {
+		if h, ok := o.cfg.Hub(id); ok {
+			return h.ID
+		}
+	}
+	return ""
+}
+
+// A create_ source only seeds the file. Offer a separate choice before
+// Review, without treating --yes as consent to edit managed files.
+func (o *options) chooseInclude(cmd *cobra.Command, ao applyOptions, req *flows.SSHConfigRequest, st flows.SSHConfigState) error {
+	if req.CheckOnly || ao.dryRun || ao.yes || !o.interactive(cmd) || !st.CreateOnly || st.IncludePresent || (req.Include != "" && req.Include != flows.IncludeAuto) {
+		return nil
+	}
+	for _, w := range req.Workers {
+		if st.Resolves[w] {
+			continue
+		}
+		title := "chezmoi only seeds " + req.UserConfig + ". How should SSH load the aliases?"
+		if loc := st.Location; loc.Block != "" {
+			title += fmt.Sprintf(" Include on line %d is inside %s (line %d).", loc.Line, loc.Block, loc.BlockLine)
+		}
+		choice, err := wizard.Choose(cmd.Context(), title, []wizard.Choice{
+			{Value: flows.IncludeNo, Label: "Leave it untouched; show manual instructions"},
+			{Value: flows.IncludeYes, Label: "Back it up and add the Include at the top"},
+		}, cmd.InOrStdin(), cmd.OutOrStdout())
+		if err != nil {
+			return err
+		}
+		req.Include = choice
+		break
+	}
+	return nil
+}
+
 // sshConfigSetup resolves the alias file, the Include mode and the longarm
 // runner for hubID from flags and [companions.ssh].
 func (o *options) sshConfigSetup(hubID, file, include string) (flows.SSHConfigRequest, flows.SSHConfigDeps, error) {
@@ -535,7 +574,7 @@ func (o *options) sshConfigSetup(hubID, file, include string) (flows.SSHConfigRe
 		return flows.SSHConfigRequest{}, flows.SSHConfigDeps{}, usage("no hub %q in %s", hubID, o.cfg.Path())
 	}
 	run := o.deps.Longarm
-	req := flows.SSHConfigRequest{File: file, UserConfig: companion.UserSSHConfig(home), Home: home, Include: include}
+	req := flows.SSHConfigRequest{HubID: o.aliasHub(hubID), ConfigDir: configDir, File: file, UserConfig: companion.UserSSHConfig(home), Home: home, Include: include}
 	deps := flows.SSHConfigDeps{Tools: o.deps.Companion, Longarm: func(ctx context.Context, args ...string) ([]byte, error) {
 		return run(ctx, configDir, args...)
 	}}
@@ -543,7 +582,7 @@ func (o *options) sshConfigSetup(hubID, file, include string) (flows.SSHConfigRe
 }
 
 func companionSSHConfigCommand(o *options) *cobra.Command {
-	var all, remove bool
+	var all, remove, checkOnly, allHubs bool
 	var file, include, hubID string
 	var ao applyOptions
 	c := &cobra.Command{
@@ -561,11 +600,13 @@ scp, VS Code Remote-SSH, hc and herdr can use ` + "`ssh longarm-<worker>`" + `:
      (a backup is kept as ~/.ssh/config.lazylongarm.bak). --include no (or
      [companions.ssh] include = "no") never edits ~/.ssh/config and prints the
      line instead; that is also the default when chezmoi manages the file,
-     since chezmoi apply would undo the edit (--include yes edits it anyway);
+     except for a review choice for create-only seeds (--include yes overrides);
   3. a check that ssh resolves each alias through longarm.
 
-Workers ssh already resolves through longarm are skipped. --remove takes out
-the marked block and the alias file and nothing else.
+Workers ssh already resolves through longarm are skipped. With multiple hubs,
+new aliases are longarm-<hub>-<worker>; existing short aliases stay fixed.
+--check only verifies aliases with ssh -G. --remove takes out the marked block
+and the entire alias file (requires --all-hubs with multiple hubs).
 
 Workers are lazylongarm targets (by name or worker name) or Longarm worker
 names; --all is every remote target.`,
@@ -580,7 +621,17 @@ names; --all is every remote target.`,
 			if err != nil {
 				return err
 			}
+			if allHubs && !remove {
+				return usage("--all-hubs requires --remove")
+			}
+			if checkOnly && (remove || include != "") {
+				return usage("--check cannot be combined with --remove or --include")
+			}
+			req.CheckOnly = checkOnly
 			if remove {
+				if len(o.cfg.Hubs) > 1 && !allHubs {
+					return usage("--remove deletes the whole alias file for ALL hubs; explicitly pass --all-hubs to continue")
+				}
 				if len(args) > 0 || all {
 					return usage("--remove takes no workers: it removes the whole alias file and the Include block")
 				}
@@ -605,22 +656,36 @@ names; --all is every remote target.`,
 			if err != nil {
 				return err
 			}
+			if err := o.chooseInclude(cmd, ao, &req, st); err != nil {
+				return err
+			}
+
 			p, err := flows.BuildCompanionSSHConfig(req, st, deps)
 			if err != nil {
 				return usage("%v", err)
 			}
+			if checkOnly && !ao.dryRun && len(p.Steps) > 0 {
+				// No interactive retry or journal writes from a read-only check.
+				results, err := (&plan.Runner{}).Run(cmd.Context(), p, plan.NewEnv(), p.Digest())
+				if o.json {
+					if e := writeJSON(cmd.OutOrStdout(), map[string]any{"plan": p.Digest(), "results": results}); e != nil {
+						return e
+					}
+				}
+				return err
+			}
 			err = o.runLocalPlan(cmd, p, ao, "ssh already reaches them through longarm.")
-			alias := companion.LongarmAlias(req.Workers[0])
+			alias := companion.ScopedAlias(req.HubID, req.Workers[0])
 			if o.dashboardStatus != nil {
 				var step *plan.StepError
-				manual := !st.IncludePresent && (req.Include == flows.IncludeNo || (req.Include != flows.IncludeYes && st.ChezmoiManaged))
+
 				switch {
 				case err == nil && len(p.Steps) == 0:
 					*o.dashboardStatus = alias + " already configured"
 				case err == nil:
 					*o.dashboardStatus = "Configured: ssh " + alias
-				case manual && errors.As(err, &step) && step.Result.ID == "ssh-resolve" && step.Result.Fix != "":
-					*o.dashboardStatus = "Alias written; add to SSH config: " + companion.IncludeLine(req.File, req.Home)
+				case errors.As(err, &step) && step.Result.Status == plan.PendingManual:
+					*o.dashboardStatus = "Pending: " + step.Result.Fix
 					fmt.Fprintln(cmd.OutOrStdout(), *o.dashboardStatus)
 				}
 			}
@@ -634,7 +699,9 @@ names; --all is every remote target.`,
 		},
 	}
 	c.Flags().BoolVar(&all, "all", false, "every fleet machine lazylongarm manages")
-	c.Flags().BoolVar(&remove, "remove", false, "remove the Include block from ~/.ssh/config and delete the alias file")
+	c.Flags().BoolVar(&checkOnly, "check", false, "only check the effective SSH route; do not write aliases or fetch host keys")
+	c.Flags().BoolVar(&allHubs, "all-hubs", false, "acknowledge that --remove deletes aliases for every hub in the file")
+	c.Flags().BoolVar(&remove, "remove", false, "remove the marked Include and delete the entire alias file")
 	c.Flags().StringVar(&file, "file", "", "alias file lazylongarm writes (default: [companions.ssh] file, else ~/.ssh/lazylongarm/longarm.conf)")
 	c.Flags().StringVar(&include, "include", "", "how the file reaches ssh: auto (edit ~/.ssh/config unless chezmoi manages it), yes, no (default: [companions.ssh] include, else auto)")
 	c.Flags().StringVar(&hubID, "hub", "", "hub whose Longarm client config to use (default: the default hub)")

@@ -70,13 +70,13 @@ share again after ` + "`hub panel-access`" + ` or moving the hub.`,
 					fmt.Fprintf(cmd.ErrOrStderr(), "Looking at %s and the hub host…\n", req.Host)
 				}
 				var gerr error
-				facts, gerr = flows.GatherShare(cmd.Context(), req, o.cfg.Targets)
+				facts, gerr = flows.GatherShare(cmd.Context(), req, o.cfg.ScopedTargets())
 				return gerr
 			})
 			if err != nil {
 				return err
 			}
-			p, err := flows.BuildHubShare(req, facts, o.cfg.Targets)
+			p, err := flows.BuildHubShare(req, facts, o.cfg.ScopedTargets())
 			if err != nil {
 				return usage("%v", err)
 			}
@@ -138,7 +138,7 @@ refused (--id).`,
   lazylongarm hub share work-laptop        # on a machine that operates the hub: pushes it here`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := o.load(); err != nil {
+			if err := o.loadConfig(); err != nil {
 				return err
 			}
 			var payload hubshare.Payload
@@ -176,6 +176,13 @@ refused (--id).`,
 				}
 				if d.Mode != "" && d.Mode != config.ModePublic && d.Mode != config.ModePrivate {
 					return usage("--mode must be public or private")
+				}
+				if d.ConfigDir != "" || os.Getenv("LONGARM_CONFIG_DIR") != "" {
+					dir, err := hubshare.ClientDir(d.ConfigDir)
+					if err != nil {
+						return err
+					}
+					d.ConfigDir = dir
 				}
 				m, err := hubshare.LocalMembership(d.ConfigDir)
 				if err != nil {

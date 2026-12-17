@@ -47,7 +47,15 @@ func (o *options) daemonService(h *config.Hub) loginsvc.Service {
 	if h == nil || h.ConfigDir == "" {
 		return newLoginService("")
 	}
-	return newLoginService(h.ID)
+	// A legacy install for ~/.config/longarm used the unqualified name.
+	// Resolving that path explicitly in a multi-hub config must not orphan it.
+	named := newLoginService(h.ID)
+	if home, err := os.UserHomeDir(); err == nil && h.ConfigDir == filepath.Join(home, ".config", "longarm") && !named.Installed() {
+		if legacy := newLoginService(""); legacy.Installed() {
+			return legacy
+		}
+	}
+	return named
 }
 
 func daemonCommand(o *options) *cobra.Command {
@@ -58,7 +66,7 @@ func daemonCommand(o *options) *cobra.Command {
 hub events. Longarm starts it on demand and nothing starts it again after a
 reboot. "daemon install" makes it a per-user login service (launchd
 LaunchAgent on macOS, systemd user unit on Linux) and reopens the saved
-[[forwards]] profiles at login.`,
+[[forwards]] profiles of the selected hub at login.`,
 		Example: `  lazylongarm daemon status
   lazylongarm daemon install --dry-run
   lazylongarm daemon install            # daemon + forward up at login
@@ -177,8 +185,11 @@ Running it again rewrites the units (after a lazylongarm or longarm move).`,
 				return err
 			}
 			req := flows.DaemonServiceRequest{Service: svc, Spec: spec}
-			if h != nil && h.ConfigDir != "" {
+			if h != nil {
 				req.HubID = h.ID
+			}
+			if len(o.cfg.Hubs) > 1 && len(svc.Foreign()) > 0 {
+				return usage("another login service runs longarm daemon; check its hub before installing (cannot safely retire it with multiple hubs)")
 			}
 			if u, err := user.Current(); err == nil {
 				req.User = u.Username
@@ -244,9 +255,8 @@ func (o *options) daemonSpec(h *config.Hub, client *longarm.Client, forwards boo
 	}
 	if h != nil {
 		spec.ConfigDir = h.ConfigDir
-		if h.ConfigDir != "" {
-			spec.HubID = h.ID
-		}
+		// Even today's default may be a different hub at next login.
+		spec.HubID = h.ID
 	}
 	if forwards {
 		self, err := selfPath()

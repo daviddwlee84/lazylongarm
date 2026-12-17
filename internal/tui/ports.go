@@ -34,6 +34,7 @@ type fwdOpMsg struct {
 }
 
 type fwdProbeMsg struct {
+	gen  uint64
 	id   string
 	info forward.HTTPInfo
 }
@@ -49,7 +50,7 @@ func (m *Model) loadForwards() tea.Cmd {
 	gen, client, ctx := m.fwdGen, m.client, m.opts.Ctx
 	var profiles []config.Forward
 	if m.cfg != nil {
-		profiles = append(profiles, m.cfg.Forwards...)
+		profiles = m.cfg.ScopedForwards()
 	}
 	return func() tea.Msg {
 		c, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -105,9 +106,9 @@ func (m *Model) probeFwd(r forward.Row) tea.Cmd {
 	if !r.Running() {
 		return nil
 	}
-	ctx, id, u := m.opts.Ctx, r.ID(), r.URL
+	gen, ctx, id, u := m.clientGen, m.opts.Ctx, r.ID(), r.URL
 	m.fwdHTTP[id] = forward.HTTPInfo{Err: "checking…"}
-	return func() tea.Msg { return fwdProbeMsg{id: id, info: forward.Probe(ctx, u)} }
+	return func() tea.Msg { return fwdProbeMsg{gen: gen, id: id, info: forward.Probe(ctx, u)} }
 }
 
 // fwdClient is the Longarm client of a profile's hub.
@@ -222,6 +223,7 @@ func (m *Model) removeFwd(r forward.Row) tea.Cmd {
 	m.fwdBusy = true
 	m.setStatus("pending", "removing "+r.Name)
 	ctx, client, reload := m.opts.Ctx, m.client, m.opts.ReloadCfg
+	active := m.cfg.ActiveHub
 	if p, ok := m.cfg.ForwardByName(r.Name); ok {
 		client = m.fwdClient(p.Hub)
 	}
@@ -239,7 +241,15 @@ func (m *Model) removeFwd(r forward.Row) tea.Cmd {
 		}
 		cfg, err := reload()
 		if err == nil {
-			err = cfg.Update(func(c *config.Config) error { c.RemoveForward(r.Name); return nil })
+			cfg.ActiveHub = active
+			err = cfg.Update(func(c *config.Config) error {
+				p, ok := c.ForwardByName(r.Name)
+				if !ok || !c.InScope(p.Hub) {
+					return fmt.Errorf("profile %s no longer belongs to this hub", r.Name)
+				}
+				c.RemoveForward(r.Name)
+				return nil
+			})
 		}
 		msg.err, msg.cfg = err, cfg
 		return msg
@@ -249,7 +259,7 @@ func (m *Model) removeFwd(r forward.Row) tea.Cmd {
 func (m *Model) onFwdOp(msg fwdOpMsg) tea.Cmd {
 	m.fwdBusy = false
 	if msg.cfg != nil && msg.err == nil {
-		m.setConfig(msg.cfg)
+		msg.err = m.reloadClient(msg.cfg)
 	}
 	switch {
 	case msg.err != nil && msg.fix != "":

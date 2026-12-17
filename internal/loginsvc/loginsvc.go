@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -216,6 +217,12 @@ func (s Service) Units(spec Spec) ([]Unit, error) {
 		fwdArgs = append(fwdArgs, "--hub", spec.HubID)
 	}
 	env := map[string]string{"LONGARM_NO_UPDATE_NOTICE": "1", "PATH": servicePath(spec)}
+	// A pinned forward-up resolves its own client through --hub. Exporting
+	// that client's directory would also change every implicit config_dir.
+	forwardEnv := env
+	if spec.HubID != "" {
+		forwardEnv = maps.Clone(env)
+	}
 	if spec.ConfigDir != "" {
 		env["LONGARM_CONFIG_DIR"] = spec.ConfigDir
 	}
@@ -231,7 +238,7 @@ func (s Service) Units(spec Spec) ([]Unit, error) {
 	if s.goos() == "darwin" {
 		units = append(units, Unit{Name: s.DaemonName(), Path: dp, Content: plist(s.DaemonName(), daemonArgs, env, true, logFile+".launchd")})
 		if spec.Forwards {
-			units = append(units, Unit{Name: s.ForwardsName(), Path: fp, Content: plist(s.ForwardsName(), fwdArgs, env, false, logFile+".forward-up")})
+			units = append(units, Unit{Name: s.ForwardsName(), Path: fp, Content: plist(s.ForwardsName(), fwdArgs, forwardEnv, false, logFile+".forward-up")})
 		}
 		return units, nil
 	}
@@ -240,7 +247,7 @@ func (s Service) Units(spec Spec) ([]Unit, error) {
 		"Type=simple\nRestart=always\nRestartSec=10", "")})
 	if spec.Forwards {
 		units = append(units, Unit{Name: s.ForwardsName(), Path: fp, Content: systemdUnit(
-			"Reopen saved Longarm port forwards", fwdArgs, env,
+			"Reopen saved Longarm port forwards", fwdArgs, forwardEnv,
 			"Type=oneshot\nRemainAfterExit=yes", "After="+s.DaemonName()+"\nWants="+s.DaemonName())})
 	}
 	return units, nil

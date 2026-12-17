@@ -97,6 +97,9 @@ func (m *Model) mouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		switch z.kind {
 		case zButton:
+			if m.overlay == "hubs" {
+				return m, m.chooseHub(z.i)
+			}
 			if m.overlay == "yank" {
 				return m, m.chooseYank(z.i)
 			}
@@ -122,7 +125,7 @@ func (m *Model) click(l layout, x, y int) tea.Cmd {
 			m.press = &press{z: z, sig: m.sig()}
 		case z.kind == zNone && m.overlay == "yank":
 			m.closeYank()
-		case z.kind == zNone && m.overlay == "help":
+		case z.kind == zNone && (m.overlay == "help" || m.overlay == "hubs"):
 			m.overlay = ""
 		}
 		return nil
@@ -163,6 +166,9 @@ func (m *Model) wheel(l layout, mo tea.Mouse) tea.Cmd {
 		return nil
 	}
 	switch m.overlay {
+	case "hubs":
+		m.moveHub(delta)
+		return nil
 	case "yank":
 		m.yankMenu.move(delta)
 		return nil
