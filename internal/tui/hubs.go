@@ -18,7 +18,7 @@ func (m *Model) toolArgs(args []string) []string {
 		return args
 	}
 	switch args[0] {
-	case "job", "worker", "peer", "forward", "companion":
+	case "job", "worker", "peer", "forward", "companion", "mount":
 	case "hub":
 		if args[1] != "panel-user" && args[1] != "panel-access" {
 			return args

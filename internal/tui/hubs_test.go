@@ -77,7 +77,7 @@ func TestHubPickerIsolatesTheDashboardAndHandoffs(t *testing.T) {
 		t.Fatal(viewText(m))
 	}
 	m.Update(key("esc"))
-	for _, args := range [][]string{{"worker", "add"}, {"job", "run"}, {"companion", "ssh-config", "build"}, {"forward", "start"}, {"hub", "panel-user"}} {
+	for _, args := range [][]string{{"worker", "add"}, {"job", "run"}, {"companion", "ssh-config", "build"}, {"mount", "open", "build", "--interactive"}, {"forward", "start"}, {"hub", "panel-user"}} {
 		if got := m.toolArgs(args); !slices.Equal(got, append([]string{"--hub", "team"}, args...)) {
 			t.Errorf("bad handoff %v", got)
 		}

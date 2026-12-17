@@ -119,6 +119,24 @@ func (o *options) completeMachines(workers bool) completeFunc {
 	}
 }
 
+func (o *options) completeMountProfiles(cmd *cobra.Command, _ []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
+	var pairs [][2]string
+	if cfg := o.completionConfig(); cfg != nil {
+		cfg.ActiveHub = os.Getenv("LAZYLONGARM_HUB")
+		if f := cmd.Flags().Lookup("hub"); f != nil && f.Changed {
+			cfg.ActiveHub = f.Value.String()
+		}
+		if h, ok := cfg.Hub(""); ok {
+			for _, m := range cfg.Mounts {
+				if m.Hub == h.ID {
+					pairs = append(pairs, [2]string{m.Name, m.Worker + " (" + m.Backend + ")"})
+				}
+			}
+		}
+	}
+	return candidates(nil, pairs), cobra.ShellCompDirectiveNoFileComp
+}
+
 // completeSkillTopic completes `skill print [topic]`.
 func completeSkillTopic(_ *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
 	if len(args) > 0 {

@@ -330,6 +330,26 @@ def fleet_copy(env):
     print("Fleet copy (cancel, alias, name, IP, config, details): ok")
 
 
+def fleet_mount_cancel(env):
+    """Fleet m opens a form without needing macOS, a live worker or rclone."""
+    cfg = Path(env["XDG_CONFIG_HOME"]) / "lazylongarm/config.toml"
+    before = cfg.read_bytes()
+    # The handoff must use the dashboard selection, not the parent shell's hub.
+    t = Terminal(["--hub", "fakehub"], dict(env, LAZYLONGARM_HUB="wrong-hub"), rows=44)
+    t.wait("worker-1")
+    t.send("m")
+    t.wait("Mount in Finder")
+    t.wait("Hub fakehub · worker worker-1")
+    t.wait("Remote path")
+    t.send("\x1b")
+    t.wait("Finder mounts for worker-1: canceled")
+    t.send("q")
+    assert t.exit_code() == 0
+    assert cfg.read_bytes() == before
+    assert not any((Path(env["XDG_STATE_HOME"]) / "lazylongarm/mounts").rglob("*.json"))
+    print("Fleet Finder mounts (open form, cancel without mounting): ok")
+
+
 def fleet_ssh_alias(env, root):
     """Fleet S uses the selected worker, even if another target shares its name."""
     home = Path(env["HOME"])
@@ -503,6 +523,7 @@ def main():
         mouse(env)
         no_color(env)
         narrow(env)
+        fleet_mount_cancel(env)
         fleet_ssh_alias(env, root)
         with tempfile.TemporaryDirectory(prefix="lazylongarm-copy-") as copy_root:
             fleet_copy(environment(Path(copy_root)))

@@ -1132,6 +1132,10 @@ func (m *Model) actions() []action {
 				m.jumpPorts = cmd != nil
 				return cmd
 			}},
+			// A disconnected worker may still have a local mount to close.
+			action{"mount", "Finder mounts", []string{"m"}, hasHub && live && !m.toolBusy && companion.ValidWorkerName(row.Name) == nil, func() tea.Cmd {
+				return m.runTool("Finder mounts for "+row.Name, "mount", "open", row.Name, "--interactive")
+			}},
 			action{"try", "try uname", []string{"x", "enter"}, ok && row.Online, func() tea.Cmd { return m.tryWorker(row.Name) }},
 			action{"ssh", "longarm ssh", []string{"s"}, ok && row.InHub && !m.toolBusy, func() tea.Cmd { return m.runProcess("longarm ssh "+row.Name, "ssh", row.Name) }},
 			action{"ssh-config", "set up SSH alias", []string{"S"}, live && !m.toolBusy && companion.ValidWorkerName(row.Name) == nil, func() tea.Cmd {

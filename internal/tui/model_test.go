@@ -178,6 +178,36 @@ func TestFleetSSHAliasSelection(t *testing.T) {
 	}
 }
 
+func TestFleetMountSelection(t *testing.T) {
+	m := newModel()
+	m.opts.RunCommand = func(context.Context, []string, io.Reader, io.Writer, io.Writer) (string, error) { return "", nil }
+	m.cfg.Targets = []config.Target{{ID: "local", WorkerName: "not-in-hub"}}
+	n := nodes("worker-1", "revoked", "--all")
+	n[0].Online = false // allow managing a mount even when the worker is offline
+	n[1].State = "revoked"
+	m.showRevoked = true
+	m.Update(refreshMsg{gen: m.refreshGen, nodes: n})
+	for _, name := range []string{"", "not-in-hub", "revoked", "--all"} {
+		m.selected[tabFleet] = name
+		if _, cmd := m.Update(key("m")); cmd != nil || m.toolBusy {
+			t.Fatalf("started a mount handoff for %q", name)
+		}
+	}
+	m.selected[tabFleet] = "worker-1"
+	m.Update(key("?"))
+	if !strings.Contains(viewText(m), "Finder mounts") {
+		t.Fatal("missing Fleet mount action")
+	}
+	m.Update(key("esc"))
+	mouse := m.mouse
+	if _, cmd := m.Update(key("m")); cmd == nil || !m.toolBusy || !strings.Contains(m.status, "worker-1") || m.mouse != mouse {
+		t.Fatalf("missing mount handoff: %s", m.status)
+	}
+	if _, cmd := m.Update(key("m")); cmd != nil {
+		t.Fatal("started another mount during handoff")
+	}
+}
+
 func TestPanelKeyOpensDirectURLWithoutTunnel(t *testing.T) {
 	cfg := &config.Config{Hubs: []config.Hub{{ID: "hub-1", Mode: "public", Address: "hub.example.com:7443", SSHHost: "my-vps",
 		PanelAccess: &config.PanelAccess{Mode: config.PanelTailnet, URL: "https://hub-1.tail1234.ts.net/"}}}, DefaultHub: "hub-1"}

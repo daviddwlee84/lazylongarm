@@ -39,6 +39,7 @@ type Config struct {
 	TUI        TUI        `toml:"tui,omitempty"`
 	Companions Companions `toml:"companions,omitempty"`
 	Forwards   []Forward  `toml:"forwards,omitempty"`
+	Mounts     []Mount    `toml:"mounts,omitempty"`
 
 	path    string
 	digest  string
@@ -324,7 +325,10 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("target %s references unknown hub %q", t.ID, t.Hub)
 		}
 	}
-	return validateForwards(c.Forwards, hubs)
+	if err := validateForwards(c.Forwards, hubs); err != nil {
+		return err
+	}
+	return validateMounts(c.Mounts, hubs)
 }
 
 // DefaultID is independent of temporary selections, including for legacy entries.
@@ -406,7 +410,7 @@ func (c *Config) UpsertHub(h Hub) {
 	}
 }
 
-// RemoveHub deletes a hub and the targets that reference it.
+// RemoveHub deletes a hub, its targets and its saved Finder profiles.
 func (c *Config) RemoveHub(id string) {
 	hubs := c.Hubs[:0]
 	for _, h := range c.Hubs {
@@ -422,6 +426,13 @@ func (c *Config) RemoveHub(id string) {
 		}
 	}
 	c.Targets = targets
+	mounts := c.Mounts[:0]
+	for _, m := range c.Mounts {
+		if m.Hub != id {
+			mounts = append(mounts, m)
+		}
+	}
+	c.Mounts = mounts
 	if c.DefaultHub == id {
 		c.DefaultHub = ""
 		if len(c.Hubs) > 0 {
