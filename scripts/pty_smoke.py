@@ -33,6 +33,12 @@ FIXTURES = ROOT / "internal/longarm/testdata/upstream"
 FAKE_SSH = r"""#!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_LOG"
 case " $* " in
+  " -G -- longarm-worker-1 ")
+    if grep -Fxq 'Include ~/.ssh/lazylongarm/*.conf' "$HOME/.ssh/config" &&
+       grep -Fxq 'Host longarm-worker-1' "$HOME/.ssh/lazylongarm/longarm.conf"; then
+      printf 'proxycommand longarm proxy worker-1\n'
+    fi
+    exit 0;;
   *" -G "*) printf 'hostname fakehub.example.com\ncontrolmaster false\ncontrolpersist no\n'; exit 0;;
 esac
 for last; do :; done
@@ -49,6 +55,12 @@ F="$FIXTURES"
 case "$1 $2" in
   "version --json") cat "$F/version.json";;
   "whoami --json") cat "$F/whoami.json";;
+  "ssh-config --no-fetch")
+    [ "$#" = 3 ] && [ "$3" = worker-1 ] || exit 2
+    printf 'Host longarm-worker-1\n  ProxyCommand longarm proxy worker-1\n';;
+  "ssh-config worker-1")
+    [ "$#" = 2 ] && [ "$LONGARM_CONFIG_DIR" = "$HOME/client" ] || exit 2
+    printf 'Host longarm-worker-1\n  ProxyCommand longarm proxy worker-1\n';;
   "worker ls") cat "$F/worker-ls.json";;
   "jobs --json") cat "$F/jobs.json";;
   "doctor --json") cat "$F/doctor.json";;
@@ -293,6 +305,69 @@ def ctrl_c_in_handoff(env, root):
         (root / "slow").unlink(missing_ok=True)
 
 
+def fleet_copy(env):
+    clip = Path(env["FAKE_CLIP"])
+    clip.write_text("unchanged")
+    t = Terminal([], env)
+    t.wait("worker-1")
+    t.send("y")
+    t.wait("Copy · worker-1")
+    t.send("\x1b")
+    assert clip.read_text() == "unchanged"
+    for key, want in [("a", "longarm-worker-1"), ("n", "worker-1"), ("i", "100.64.0.11"),
+                      ("c", "Host longarm-worker-1\n  ProxyCommand longarm proxy worker-1\n")]:
+        t.send("y")
+        t.wait("Copy · worker-1")
+        t.send(key)
+        t.wait("to the clipboard")
+        assert clip.read_text() == want, (clip.read_text(), t.text())
+    t.send("yy")
+    t.wait("copied Details")
+    assert "worker-1" in clip.read_text() and "\n" in clip.read_text()
+    assert not (Path(env["HOME"]) / ".ssh/lazylongarm/longarm.conf").exists()
+    t.send("q")
+    assert t.exit_code() == 0
+    print("Fleet copy (cancel, alias, name, IP, config, details): ok")
+
+
+def fleet_ssh_alias(env, root):
+    """Fleet S uses the selected worker, even if another target shares its name."""
+    home = Path(env["HOME"])
+    config = root / "alternate.toml"
+    config.write_text(CONFIG.replace('  mode =', f'  config_dir = "{home}/client"\n  mode =')
+                      .replace('worker_name = "worker-1"', 'worker_name = "worker-2"'))
+    ssh = home / ".ssh/config"
+    before = ssh.read_bytes()
+    aliases = home / ".ssh/lazylongarm/longarm.conf"
+    log = Path(env["FAKE_LOG"])
+    t = Terminal(["--config", str(config)], env, rows=44)
+    t.wait("worker-1")
+    t.send("S")
+    t.wait("longarm ssh-config worker-1")
+    t.send("\x03")
+    t.wait("SSH alias for worker-1: canceled")
+    assert not aliases.exists() and ssh.read_bytes() == before
+    assert "longarm ssh-config" not in log.read_text()
+    t.send("S")
+    t.wait("Review")
+    t.send("\t\r")  # focus Apply and confirm
+    t.wait("Finished")
+    t.send("\r")
+    t.wait("Configured: ssh longarm-worker-1")
+    assert ssh.read_bytes().endswith(before)
+    assert aliases.read_text().count("Host longarm-worker-1") == 1
+    assert "worker-2" not in aliases.read_text()
+    t.send("S")
+    t.wait("Finished")
+    t.send("\r")
+    t.wait("longarm-worker-1 already configured")
+    assert log.read_text().count("longarm ssh-config") == 1
+    assert ssh.read_text().count("Include ~/.ssh/lazylongarm/*.conf") == 1
+    t.send("q")
+    assert t.exit_code() == 0
+    print("Fleet SSH alias (cancel, apply, already configured): ok")
+
+
 def companion_remotes_cancel(env, log):
     """The remotes picker preselects unregistered machines; Review shows the
     hc command; canceling there registers nothing."""
@@ -428,6 +503,9 @@ def main():
         mouse(env)
         no_color(env)
         narrow(env)
+        fleet_ssh_alias(env, root)
+        with tempfile.TemporaryDirectory(prefix="lazylongarm-copy-") as copy_root:
+            fleet_copy(environment(Path(copy_root)))
 
 
 if __name__ == "__main__":

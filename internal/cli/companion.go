@@ -586,12 +586,20 @@ names; --all is every remote target.`,
 				}
 				return o.runLocalPlan(cmd, flows.BuildCompanionSSHConfigRemove(req), ao, "Nothing to remove.")
 			}
-			targets, err := o.pickTargetsAs(cmd, args, all, true, "Set up ssh aliases for which workers?", "Space toggles, enter confirms.", nil)
-			if err != nil {
-				return err
-			}
-			for _, t := range targets {
-				req.Workers = append(req.Workers, targetWorker(t))
+			if o.dashboardStatus != nil {
+				// Fleet has an exact hub worker, not a possibly overlapping target ID or SSH host.
+				if len(args) != 1 || companion.ValidWorkerName(args[0]) != nil {
+					return usage("select one Longarm worker")
+				}
+				req.Workers = args
+			} else {
+				targets, err := o.pickTargetsAs(cmd, args, all, true, "Set up ssh aliases for which workers?", "Space toggles, enter confirms.", nil)
+				if err != nil {
+					return err
+				}
+				for _, t := range targets {
+					req.Workers = append(req.Workers, targetWorker(t))
+				}
 			}
 			st, err := flows.ReadSSHConfigState(cmd.Context(), req, o.deps.Companion)
 			if err != nil {
@@ -601,11 +609,26 @@ names; --all is every remote target.`,
 			if err != nil {
 				return usage("%v", err)
 			}
-			if err := o.runLocalPlan(cmd, p, ao, "ssh already reaches them through longarm."); err != nil {
+			err = o.runLocalPlan(cmd, p, ao, "ssh already reaches them through longarm.")
+			alias := companion.LongarmAlias(req.Workers[0])
+			if o.dashboardStatus != nil {
+				var step *plan.StepError
+				manual := !st.IncludePresent && (req.Include == flows.IncludeNo || (req.Include != flows.IncludeYes && st.ChezmoiManaged))
+				switch {
+				case err == nil && len(p.Steps) == 0:
+					*o.dashboardStatus = alias + " already configured"
+				case err == nil:
+					*o.dashboardStatus = "Configured: ssh " + alias
+				case manual && errors.As(err, &step) && step.Result.ID == "ssh-resolve" && step.Result.Fix != "":
+					*o.dashboardStatus = "Alias written; add to SSH config: " + companion.IncludeLine(req.File, req.Home)
+					fmt.Fprintln(cmd.OutOrStdout(), *o.dashboardStatus)
+				}
+			}
+			if err != nil {
 				return err
 			}
 			if !ao.dryRun && !o.json && len(p.Steps) > 0 {
-				fmt.Fprintf(cmd.OutOrStdout(), "\nTry: ssh %s\n", companion.LongarmAlias(req.Workers[0]))
+				fmt.Fprintf(cmd.OutOrStdout(), "\nTry: ssh %s\n", alias)
 			}
 			return nil
 		},

@@ -12,7 +12,7 @@ import (
 
 func TestPortsTab(t *testing.T) {
 	m := demoModel(false, 120, 32)
-	m.opts.RunCommand = func(context.Context, []string, io.Reader, io.Writer, io.Writer) error { return nil }
+	m.opts.RunCommand = func(context.Context, []string, io.Reader, io.Writer, io.Writer) (string, error) { return "", nil }
 	opened := ""
 	m.opts.OpenURL = func(u string) error { opened = u; return nil }
 
@@ -82,7 +82,10 @@ func TestPortsTab(t *testing.T) {
 	m.Update(key("g"))
 	m.Update(key("g"))
 	var ran []string
-	m.opts.RunCommand = func(_ context.Context, args []string, _ io.Reader, _, _ io.Writer) error { ran = args; return nil }
+	m.opts.RunCommand = func(_ context.Context, args []string, _ io.Reader, _, _ io.Writer) (string, error) {
+		ran = args
+		return "", nil
+	}
 	m.Update(key("e"))
 	if !m.toolBusy || !strings.Contains(m.status, "Edit grafana") {
 		t.Fatalf("edit did not hand off: busy=%v %q", m.toolBusy, m.status)

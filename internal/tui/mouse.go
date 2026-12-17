@@ -97,6 +97,9 @@ func (m *Model) mouseMsg(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		switch z.kind {
 		case zButton:
+			if m.overlay == "yank" {
+				return m, m.chooseYank(z.i)
+			}
 			return m, m.confirmChoose(z.i)
 		case zHelp:
 			m.overlay, m.helpScroll = "help", 0
@@ -117,6 +120,8 @@ func (m *Model) click(l layout, x, y int) tea.Cmd {
 		switch {
 		case z.kind == zButton:
 			m.press = &press{z: z, sig: m.sig()}
+		case z.kind == zNone && m.overlay == "yank":
+			m.closeYank()
 		case z.kind == zNone && m.overlay == "help":
 			m.overlay = ""
 		}
@@ -158,6 +163,9 @@ func (m *Model) wheel(l layout, mo tea.Mouse) tea.Cmd {
 		return nil
 	}
 	switch m.overlay {
+	case "yank":
+		m.yankMenu.move(delta)
+		return nil
 	case "help":
 		m.scrollHelp(l, 3*delta)
 		return nil
@@ -203,6 +211,7 @@ func (m *Model) copyText(what, text string) tea.Cmd {
 		m.setStatus("warn", "nothing to copy")
 		return nil
 	}
+	m.copyGen++ // a late config export must not overwrite this copy
 	local := m.opts.Clipboard
 	return tea.Batch(tea.SetClipboard(text), func() tea.Msg {
 		var err error
@@ -232,6 +241,10 @@ func (m *Model) yank() tea.Cmd {
 			return m.copyText("the URL of "+r.Label(), r.URL)
 		}
 	}
+	return m.copyText("the details", m.detailText())
+}
+
+func (m *Model) detailText() string {
 	lines, _ := m.detailContent(1 << 16)
 	if m.tab == tabHub && m.hub != nil {
 		lines = append(m.hubInfoLines(), append([]string{""}, lines...)...)
@@ -239,7 +252,7 @@ func (m *Model) yank() tea.Cmd {
 	for i := range lines {
 		lines[i] = strings.TrimRight(ansi.Strip(lines[i]), " ")
 	}
-	return m.copyText("the details", strings.Join(lines, "\n"))
+	return strings.Join(lines, "\n")
 }
 
 func plural(n int, word string) string {
