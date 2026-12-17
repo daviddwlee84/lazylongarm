@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/daviddwlee84/lazylongarm/internal/ghrelease"
+	"github.com/daviddwlee84/lazylongarm/internal/progress"
 )
 
 // Repo and module coordinates.
@@ -215,6 +216,11 @@ func Apply(ctx context.Context, c Check, logw io.Writer) error {
 	return fmt.Errorf("no upgrade strategy for %s", c.Owner)
 }
 
+func runPhase(ctx context.Context, logw io.Writer, label string, cmd *exec.Cmd) error {
+	defer progress.Start(ctx, logw, label)()
+	return cmd.Run()
+}
+
 // applyHomebrew refreshes the taps first (brew upgrade skips its own
 // auto-update for a while after the last one, and then only warns
 // "already installed"), upgrades, and checks the version Homebrew ended
@@ -223,18 +229,20 @@ func Apply(ctx context.Context, c Check, logw io.Writer) error {
 func applyHomebrew(ctx context.Context, c Check, logw io.Writer) error {
 	update := execCmd(ctx, "brew", "update", "--quiet")
 	update.Stdout, update.Stderr = logw, logw
-	if err := update.Run(); err != nil {
+	if err := runPhase(ctx, logw, "Updating Homebrew taps", update); err != nil {
 		fmt.Fprintf(logw, "brew update failed (%v); upgrading with the taps as they are\n", err)
 	}
 	up := execCmd(ctx, "brew", "upgrade", TapFormula)
 	up.Stdout, up.Stderr = logw, logw
-	if err := up.Run(); err != nil {
+	if err := runPhase(ctx, logw, "Upgrading with Homebrew", up); err != nil {
 		return fmt.Errorf("brew upgrade %s: %w", TapFormula, err)
 	}
 	if c.Latest == "" {
 		return nil
 	}
+	stopWait := progress.Start(ctx, logw, "Checking the installed Homebrew version")
 	got, err := HomebrewVersion(ctx)
+	stopWait()
 	if err != nil {
 		return err
 	}
@@ -268,7 +276,7 @@ func applyGoInstall(ctx context.Context, c Check, logw io.Writer) error {
 	cmd.Env = append(os.Environ(), "GOBIN="+tmp, "GOFLAGS=-mod=mod")
 	cmd.Stdout, cmd.Stderr = logw, logw
 	fmt.Fprintf(logw, "go install %s@%s (GOBIN=%s)\n", MainPkg, c.Latest, tmp)
-	if err := cmd.Run(); err != nil {
+	if err := runPhase(ctx, logw, "Installing with Go", cmd); err != nil {
 		return fmt.Errorf("go install: %w", err)
 	}
 	return replace(ctx, filepath.Join(tmp, Binary), c, logw)
@@ -278,7 +286,9 @@ func applyArchive(ctx context.Context, c Check, logw io.Writer) error {
 	version := strings.TrimPrefix(c.Latest, "v")
 	asset := fmt.Sprintf("%s_%s_%s_%s.tar.gz", Binary, version, runtime.GOOS, runtime.GOARCH)
 	base := fmt.Sprintf("%s/%s/releases/download/%s/", dlBase, Repo, c.Latest)
+	finishWait := progress.Start(ctx, logw, "Downloading checksums")
 	sums, err := fetch(ctx, base+Checksums, 1<<20)
+	finishWait()
 	if err != nil {
 		return err
 	}
@@ -293,7 +303,9 @@ func applyArchive(ctx context.Context, c Check, logw io.Writer) error {
 		return fmt.Errorf("%s does not list %s", Checksums, asset)
 	}
 	fmt.Fprintf(logw, "downloading %s\n", asset)
+	finishWait = progress.Start(ctx, logw, "Downloading the release archive")
 	archive, err := fetch(ctx, base+asset, 200<<20)
+	finishWait()
 	if err != nil {
 		return err
 	}
@@ -320,7 +332,9 @@ func applyArchive(ctx context.Context, c Check, logw io.Writer) error {
 // replace verifies the staged binary reports the candidate version, then
 // swaps it in next to the resolved executable with an atomic rename.
 func replace(ctx context.Context, staged string, c Check, logw io.Writer) error {
+	finishWait := progress.Start(ctx, logw, "Verifying the new executable")
 	out, err := execCmd(ctx, staged, "version").Output()
+	finishWait()
 	if err != nil {
 		return fmt.Errorf("the new binary does not run: %w", err)
 	}

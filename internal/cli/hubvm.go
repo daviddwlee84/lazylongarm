@@ -58,13 +58,16 @@ func hubVMStatusCommand(o *options) *cobra.Command {
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Minute)
 			defer cancel()
+			stop := o.waiting(cmd, "Checking hub VM status")
 			vm, err := cloudvm.Show(ctx, ref)
+			stop()
 			if err != nil {
 				return err
 			}
 			rep := vmReport{Hub: h.ID, VM: vm}
 			now := time.Now().UTC()
 			monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+			stop = o.waiting(cmd, "Loading VM traffic and cost")
 			if b, err := cloudvm.NetworkOut(ctx, ref.Subscription, vm.ID, monthStart); err == nil {
 				rep.EgressBytes = b
 			} else {
@@ -75,6 +78,7 @@ func hubVMStatusCommand(o *options) *cobra.Command {
 			} else {
 				rep.Errors = append(rep.Errors, "price: "+firstLine(err.Error()))
 			}
+			stop()
 			if o.json {
 				return writeJSON(cmd.OutOrStdout(), rep)
 			}

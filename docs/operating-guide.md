@@ -15,6 +15,11 @@
 | `--dry-run [--json]` | print the plan, change nothing |
 | `--json` | never prompts; errors are `{"error":{...}}` on stderr |
 
+Long waits such as `upgrade --check`, installing an upgrade and starting a
+Finder mount show the current phase and elapsed seconds on terminal stderr.
+Redirecting stderr or setting `TERM=dumb` gives plain status lines instead.
+`--json` suppresses progress. The indicator stops before interactive prompts.
+
 ## Wizard keys
 
 | Screen | Keys |

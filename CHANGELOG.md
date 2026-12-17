@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.11.1 — 2026-12-18
+
+- Show a spinner, elapsed seconds and the current phase during upgrade
+  checks, downloads, Go installs and Homebrew updates. Child output remains
+  visible, including build errors (#54).
+- Show progress during Finder mount setup and unmount, worker listing,
+  SSH probes, VM status checks, port preflight and daemon waits. Redirected
+  stderr gets plain status lines; `--json` gets no progress output.
+
 ## v0.11.0 — 2026-12-18
 
 - On macOS, press `m` in Fleet or run `mount open <worker> --path <dir>`

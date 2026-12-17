@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/daviddwlee84/lazylongarm/internal/progress"
 )
 
 func TestCompare(t *testing.T) {
@@ -87,8 +89,14 @@ func fakeBrew(t *testing.T, installed string) *[]string {
 func TestApplyHomebrewUpdatesAndChecksTheResult(t *testing.T) {
 	calls := fakeBrew(t, "0.5.0")
 	c := Check{Owner: OwnerHomebrew, Supported: true, Current: "v0.4.3", Latest: "v0.5.0"}
-	if err := Apply(context.Background(), c, &bytes.Buffer{}); err != nil {
+	var diagnostics bytes.Buffer
+	if err := Apply(context.Background(), c, progress.New(&diagnostics)); err != nil {
 		t.Fatal(err)
+	}
+	for _, phase := range []string{"Updating Homebrew taps", "Upgrading with Homebrew", "Checking the installed Homebrew version"} {
+		if !strings.Contains(diagnostics.String(), phase) {
+			t.Fatalf("missing %q: %s", phase, diagnostics.String())
+		}
 	}
 	want := "brew update --quiet|brew upgrade " + TapFormula + "|brew list --versions " + TapFormula
 	if got := strings.Join(*calls, "|"); got != want {
@@ -139,5 +147,18 @@ func TestCheckJSON(t *testing.T) {
 				t.Errorf("%s: %s should be absent", b, k)
 			}
 		}
+	}
+}
+
+func TestGoInstallWaitKeepsErrors(t *testing.T) {
+	old := execCmd
+	t.Cleanup(func() { execCmd = old })
+	execCmd = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sh", "-c", `printf 'build error\n' >&2; exit 1`)
+	}
+	var b bytes.Buffer
+	err := Apply(context.Background(), Check{Supported: true, Owner: OwnerGoInstall, Latest: "v1.0.0"}, progress.New(&b))
+	if err == nil || !strings.Contains(b.String(), "Installing with Go...\nbuild error\n") {
+		t.Fatalf("progress amid failed install: %v %q", err, b.String())
 	}
 }

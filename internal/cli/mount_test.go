@@ -75,6 +75,12 @@ address="team.example.com:7443"
 		if strings.Contains(out.String(), "private-") {
 			t.Fatalf("internal fields exposed %s", out.String())
 		}
+		if strings.Contains(out.String(), "Checking the SSH route") || strings.Contains(errOut.String(), "\r") {
+			t.Fatalf("unexpected redirected progress: %q / %q", out.String(), errOut.String())
+		}
+		if ok && strings.Contains(strings.Join(args, " "), "--json") && errOut.Len() != 0 {
+			t.Fatalf("diagnostics in JSON mode: %q", errOut.String())
+		}
 		return out.String() + errOut.String()
 	}
 	call(false, "open", "worker-1", "--yes")
@@ -103,7 +109,9 @@ address="team.example.com:7443"
 		t.Fatal("started before validating the saved identity")
 	}
 	identity = "private-binding"
-	call(true, "open", "--profile", "reports", "--yes")
+	if got := call(true, "open", "--profile", "reports", "--yes"); !strings.Contains(got, "Checking the SSH route...\nStarting the webdav mount...\n") {
+		t.Fatalf("missing mount phases: %q", got)
+	}
 	if session.Spec.RW || session.Spec.Path != remote || session.Spec.Hub != "team" || session.Spec.Backend != "webdav" || revealed != 1 {
 		t.Fatal("wrong profile or inherited write access")
 	}

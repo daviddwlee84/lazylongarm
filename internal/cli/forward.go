@@ -231,7 +231,9 @@ func (o *options) startForward(cmd *cobra.Command, client *longarm.Client, req f
 		p = *checked
 	} else {
 		pctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		stopCheck := o.waiting(cmd, "Checking port forward")
 		p = forward.Preflight(pctx, forward.ClientDeps(client), req)
+		stopCheck()
 		cancel()
 		if !o.json {
 			fmt.Fprintf(errOut, "Forward %s -> %s:%s\n", p.URL, req.Worker, req.Remote)
@@ -395,7 +397,9 @@ func (o *options) forwardStartForm(cmd *cobra.Command, client *longarm.Client, r
 			continue
 		}
 		pctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		stopCheck := o.waiting(cmd, "Checking port forward")
 		p := forward.Preflight(pctx, forward.ClientDeps(client), r)
+		stopCheck()
 		cancel()
 		review := forwardReview(p, r, ff)
 		if p.Blocked {
@@ -483,7 +487,10 @@ func forwardUpCommand(o *options) *cobra.Command {
 			}
 			if waitDaemon > 0 && !dryRun {
 				// Wait once for the selected hub's login service.
-				if _, err := flows.WaitDaemon(cmd.Context(), client, waitDaemon); err != nil {
+				stop := o.waiting(cmd, "Waiting for the client daemon")
+				_, err := flows.WaitDaemon(cmd.Context(), client, waitDaemon)
+				stop()
+				if err != nil {
 					return err
 				}
 			}
@@ -503,7 +510,9 @@ func forwardUpCommand(o *options) *cobra.Command {
 			for _, prof := range profiles {
 				r := forward.Request{Name: prof.Name, Worker: prof.Worker, Remote: prof.Remote, Local: prof.LocalPort()}
 				pctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
+				stopCheck := o.waiting(cmd, "Checking port forward")
 				p := forward.Preflight(pctx, forward.ClientDeps(client), r)
+				stopCheck()
 				cancel()
 				res := upResult{Name: prof.Name, URL: prof.URL(), Checks: p.Checks}
 				switch {

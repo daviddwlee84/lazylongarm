@@ -21,7 +21,9 @@ temporary GOBIN and replace this file. Local or modified builds are left alone.
 --check only reports. Upgrading lazylongarm does not touch Longarm itself.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			stopWait := o.waiting(cmd, "Checking the latest release")
 			res, err := selfupdate.Inspect(cmd.Context(), versionString())
+			stopWait()
 			if err != nil && res.Owner == "" {
 				return err
 			}
@@ -55,7 +57,7 @@ temporary GOBIN and replace this file. Local or modified builds are left alone.
 					return wizard.ErrCanceled
 				}
 			}
-			if err := selfupdate.Apply(cmd.Context(), res, cmd.ErrOrStderr()); err != nil {
+			if err := selfupdate.Apply(cmd.Context(), res, o.diagnostics(cmd)); err != nil {
 				return err
 			}
 			if o.json {
