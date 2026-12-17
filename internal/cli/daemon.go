@@ -359,7 +359,9 @@ login service's forward-up unit or ` + "`lazylongarm forward up`" + `.`,
 			if err != nil {
 				return err
 			}
+			stopWait := o.waiting(cmd, "Waiting for the client daemon")
 			ds, err := flows.WaitDaemon(ctx, client, 30*time.Second)
+			stopWait()
 			if o.json {
 				if werr := writeJSON(cmd.OutOrStdout(), map[string]any{"via": how, "daemon": ds}); werr != nil {
 					return werr

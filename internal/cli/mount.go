@@ -167,7 +167,9 @@ func (m mountCLI) start(cmd *cobra.Command, f mountFlags, bound string) error {
 	if f.backend != "webdav" && f.backend != "nfs" {
 		return usage("--backend must be nfs or webdav")
 	}
+	stopWait := m.waiting(cmd, "Checking the SSH route")
 	s, err := m.prepare(m.cfg, f.worker, f.remote, f.backend, f.rw)
+	stopWait()
 	if err != nil {
 		return err
 	}
@@ -200,7 +202,9 @@ func (m mountCLI) start(cmd *cobra.Command, f mountFlags, bound string) error {
 	if err := m.review(cmd, p, f.applyOptions); err != nil {
 		return err
 	}
+	finishWait := m.waiting(cmd, "Starting the "+f.backend+" mount")
 	session, err := m.open(cmd.Context(), s)
+	finishWait()
 	if err != nil {
 		if session.ID != "" {
 			return fmt.Errorf("session %s: %w; inspect mount ls before mount close %s", session.ID, err, session.ID)
@@ -276,7 +280,10 @@ func (m mountCLI) stop(cmd *cobra.Command, s mount.Session, ao applyOptions) err
 	if err := m.review(cmd, p, ao); err != nil {
 		return err
 	}
-	if err := m.close(cmd.Context(), s.ID); err != nil {
+	stop := m.waiting(cmd, "Closing the mount")
+	err := m.close(cmd.Context(), s.ID)
+	stop()
+	if err != nil {
 		return err
 	}
 	if m.json {

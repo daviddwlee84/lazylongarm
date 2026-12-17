@@ -158,10 +158,9 @@ func (o *options) probe(cmd *cobra.Command, host string) (*hostprobe.Facts, erro
 		label = "this machine"
 	}
 	err := o.withAuth(cmd, host, func() error {
-		if !o.json {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Probing %s…\n", label)
-		}
+		stopWait := o.waiting(cmd, "Probing "+label)
 		f, err := hostprobe.Probe(cmd.Context(), host)
+		stopWait()
 		facts = f
 		return err
 	})

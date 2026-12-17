@@ -494,7 +494,9 @@ func workerListCommand(o *options) *cobra.Command {
 			client := &longarm.Client{ConfigDir: h.ConfigDir}
 			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 			defer cancel()
+			stopWait := o.waiting(cmd, "Loading workers")
 			list, lerr := client.Workers(ctx)
+			stopWait()
 			rows := fleet.Merge(o.cfg, list.Nodes)
 			if o.json {
 				out := map[string]any{"workers": rows}
