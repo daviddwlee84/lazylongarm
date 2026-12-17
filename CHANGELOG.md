@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.10.0 — 2026-12-17
+
+- Switch clients without changing the saved default: press `H` in the
+  dashboard, pass `--hub <id>` or set `LAZYLONGARM_HUB`. `hub list` checks
+  local membership; `hub use <id>` saves a default after review. Use a
+  separate Longarm client directory for each hub. Workers do not move.
+- New multi-hub SSH aliases include the hub ID (`longarm-team-build`).
+  Existing short aliases keep their routes. Removing a shared alias file
+  requires `--remove --all-hubs`.
+- SSH setup points out conditional Includes and offers a backed-up edit for
+  chezmoi `create_` files. After `pending_manual`, use `companion ssh-config
+  <worker> --check` to verify resolution without fetching host keys again.
+- Saved forwards stay on their original hub. With multiple hubs, old login
+  services that run `forward up --wait-daemon` without a hub need an explicit
+  `daemon install --hub <id>` to pin automatic startup to the intended hub.
+
 ## v0.9.0 — 2026-12-17
 
 - Fleet: press `S` to review and save a `longarm-<worker>` SSH alias for

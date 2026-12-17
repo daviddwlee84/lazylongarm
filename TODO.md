@@ -144,12 +144,10 @@ user service), `worker ls`, `status`, dashboard (Fleet/Jobs/Hub), embedded skill
   machine. Flag the combination "client certificate + root-equivalent" (one
   compromised job reaches the whole fleet). `peer add` already warns using
   the probe's groups (`Facts.RootEquivalent`).
-- **Multi-hub profiles (P4, M)**: one machine in a personal and a team hub:
-  `--profile` mapping to `LONGARM_CONFIG_DIR` for the client side and a second
-  `longarmd service install --name … --data-dir … --listen …` (under another
-  OS account) for the worker side, with a hub switcher in the dashboard.
-  Unclear how useful it is, and hard to test with a single hub; revisit when
-  a second hub exists.
+- **Multi-hub workers (P4, M)**: client profiles and dashboard switching are
+  supported. Independently evaluate worker service isolation (OS account,
+  data directory, listener, job lifecycle and rollback) with two test hubs
+  before supporting rotation or concurrent worker services.
 - **GPU column in the Fleet tab (P3, S)**: Longarm's metrics stop at CPU and
   memory (GPU scheduling is an upstream non-goal). Poll `longarm exec <w> --
   nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu

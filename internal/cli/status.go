@@ -13,6 +13,7 @@ import (
 )
 
 type statusReport struct {
+	ActiveHub string                `json:"active_hub,omitempty"`
 	Config    string                `json:"config"`
 	Hubs      []config.Hub          `json:"hubs"`
 	Targets   int                   `json:"targets"`
@@ -32,7 +33,7 @@ func statusCommand(o *options) *cobra.Command {
 			if err := o.load(); err != nil {
 				return err
 			}
-			rep := statusReport{Config: o.cfg.Path(), Hubs: o.cfg.Hubs, Targets: len(o.cfg.Targets)}
+			rep := statusReport{Config: o.cfg.Path(), Hubs: o.cfg.Hubs, ActiveHub: o.cfg.ActiveHub, Targets: len(o.cfg.ScopedTargets())}
 			ctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
 			defer cancel()
 			hub, _ := o.cfg.Hub("")
@@ -72,8 +73,11 @@ func statusCommand(o *options) *cobra.Command {
 			}
 			for _, h := range rep.Hubs {
 				def := ""
-				if h.ID == o.cfg.DefaultHub {
+				if h.ID == o.cfg.DefaultID() {
 					def = " (default)"
+				}
+				if h.ID == rep.ActiveHub && len(rep.Hubs) > 1 {
+					def += " (active)"
 				}
 				fmt.Fprintf(w, "hub      %s%s  %s  %s  ssh %s\n", h.ID, def, h.Address, h.Mode, dash(h.SSHHost))
 			}
@@ -123,7 +127,7 @@ func settingsCommand(o *options) *cobra.Command {
 	}, &cobra.Command{
 		Use: "show", Short: "Print the effective configuration", Args: noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := o.load(); err != nil {
+			if err := o.loadConfig(); err != nil {
 				return err
 			}
 			state, _ := config.StateDir()

@@ -458,3 +458,21 @@ func TestFerryStateRoundTripAndSurvivesUpsert(t *testing.T) {
 		t.Fatalf("%+v", loaded.Targets[0])
 	}
 }
+
+func TestImplicitDefaultSurvivesSecondHub(t *testing.T) {
+	c := Config{Hubs: []Hub{{ID: "first"}}, Targets: []Target{{ID: "build"}}}
+	c.UpsertHub(Hub{ID: "team"})
+	c.ActiveHub = "team"
+	if c.DefaultHub != "first" || len(c.ScopedTargets()) != 0 {
+		t.Fatal("import moved a legacy target")
+	}
+	if err := c.CheckTargetOwner("build", "team"); err == nil {
+		t.Fatal("cross-hub collision not caught before enrollment")
+	}
+	if err := c.UpsertTarget(Target{ID: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ScopedTargets(); len(got) != 1 || got[0].Hub != "team" {
+		t.Fatalf("new target: %+v", got)
+	}
+}

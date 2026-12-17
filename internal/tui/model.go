@@ -67,7 +67,10 @@ type Model struct {
 	focusDetail   bool
 	detailScroll  int
 	detailFollow  bool   // keep the job log scrolled to its tail
-	overlay       string // "", "help", "confirm", "yank"
+	overlay       string // "", "help", "confirm", "yank", "hubs"
+	hubIndex      int
+	clientGen     uint64 // invalidates outstanding read-only messages across hub switches
+	mutations     int    // background worker and job changes still in flight
 	yankMenu      yankMenu
 	copyGen       uint64
 	confirm       *confirmation
@@ -211,20 +214,21 @@ func (m *Model) refresh() tea.Cmd {
 }
 
 type whoamiMsg struct {
+	gen uint64
 	w   *longarm.WhoAmI
 	err error
 }
 
 func (m *Model) loadWhoAmI() tea.Cmd {
-	client, ctx := m.client, m.opts.Ctx
+	gen, client, ctx := m.clientGen, m.client, m.opts.Ctx
 	return func() tea.Msg {
 		c, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		w, err := client.WhoAmI(c)
 		if err != nil {
-			return whoamiMsg{err: err}
+			return whoamiMsg{gen: gen, err: err}
 		}
-		return whoamiMsg{w: &w}
+		return whoamiMsg{gen: gen, w: &w}
 	}
 }
 
@@ -251,6 +255,7 @@ func (m *Model) loadHub() tea.Cmd {
 }
 
 type logMsg struct {
+	gen  uint64
 	id   string
 	text string
 	err  error
@@ -275,16 +280,17 @@ func (m *Model) fetchLog(j longarm.FleetJob) tea.Cmd {
 	st := m.logs[id]
 	st.pending = true
 	m.logs[id] = st
-	client, ctx := m.client, m.opts.Ctx
+	gen, client, ctx := m.clientGen, m.client, m.opts.Ctx
 	return func() tea.Msg {
 		c, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		out, err := client.Logs(c, j.Worker, id, 16384)
-		return logMsg{id: id, text: string(out), err: err}
+		return logMsg{gen: gen, id: id, text: string(out), err: err}
 	}
 }
 
 type execMsg struct {
+	gen    uint64
 	worker string
 	out    string
 	err    error
@@ -292,12 +298,12 @@ type execMsg struct {
 
 func (m *Model) tryWorker(name string) tea.Cmd {
 	m.execOut[name] = "running `uname -a`…"
-	client, ctx := m.client, m.opts.Ctx
+	gen, client, ctx := m.clientGen, m.client, m.opts.Ctx
 	return func() tea.Msg {
 		c, cancel := context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
 		out, err := client.Exec(c, name, "uname", "-a")
-		return execMsg{worker: name, out: strings.TrimSpace(string(out)), err: err}
+		return execMsg{gen: gen, worker: name, out: strings.TrimSpace(string(out)), err: err}
 	}
 }
 
@@ -307,6 +313,7 @@ type killMsg struct {
 }
 
 func (m *Model) kill(j longarm.FleetJob) tea.Cmd {
+	m.mutations++
 	client, ctx := m.client, m.opts.Ctx
 	return func() tea.Msg {
 		c, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -324,6 +331,7 @@ type nodeOpMsg struct {
 }
 
 func (m *Model) nodeOp(verb, name string, op func(context.Context, string) error) tea.Cmd {
+	m.mutations++
 	m.setStatus("pending", verb+" "+name+"…")
 	ctx := m.opts.Ctx
 	return func() tea.Msg {
@@ -453,7 +461,7 @@ func (m *Model) startTool(label string, quiet bool, args []string) tea.Cmd {
 	}
 	m.toolBusy = true
 	m.setStatus("pending", label+"…")
-	task := &terminalTask{ctx: m.opts.Ctx, args: args, run: m.opts.RunCommand, quiet: quiet}
+	task := &terminalTask{ctx: m.opts.Ctx, args: m.toolArgs(args), run: m.opts.RunCommand, quiet: quiet}
 	return tea.Exec(task, func(err error) tea.Msg { return toolDoneMsg{label: label, status: task.status, err: err} })
 }
 
@@ -600,6 +608,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case whoamiMsg:
+		if msg.gen != m.clientGen {
+			return m, nil
+		}
 		m.whoami = msg.w
 		return m, nil
 	case fwdListMsg:
@@ -607,6 +618,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case fwdOpMsg:
 		return m, m.onFwdOp(msg)
 	case fwdProbeMsg:
+		if msg.gen != m.clientGen {
+			return m, nil
+		}
 		m.fwdHTTP[msg.id] = msg.info
 		return m, nil
 	case hubStatusMsg:
@@ -624,6 +638,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case logMsg:
+		if msg.gen != m.clientGen {
+			return m, nil
+		}
 		st := logState{text: msg.text, fetched: time.Now()}
 		if msg.err != nil {
 			st.err = shortErr(msg.err)
@@ -632,6 +649,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.logs[msg.id] = st
 		return m, nil
 	case execMsg:
+		if msg.gen != m.clientGen {
+			return m, nil
+		}
 		if msg.err != nil {
 			m.execOut[msg.worker] = "✗ " + shortErr(msg.err)
 		} else {
@@ -639,6 +659,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case killMsg:
+		m.mutations--
 		if msg.err != nil {
 			m.setStatus("err", "kill "+short(msg.id)+": "+shortErr(msg.err)+" — refresh before retrying")
 		} else {
@@ -646,6 +667,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.refresh()
 	case nodeOpMsg:
+		m.mutations--
 		if msg.err != nil {
 			m.setStatus("err", msg.verb+" "+msg.name+": "+shortErr(msg.err))
 		} else {
@@ -705,8 +727,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setStatus("err", msg.label+": "+shortErr(msg.err))
 		}
 		if m.opts.ReloadCfg != nil {
-			if cfg, err := m.opts.ReloadCfg(); err == nil {
-				m.setConfig(cfg)
+			cfg, err := m.opts.ReloadCfg()
+			if err == nil {
+				err = m.reloadClient(cfg)
+			}
+			if err != nil {
+				m.setStatus("err", "keeping previous client: "+shortErr(err))
 			}
 		}
 		m.refreshing = false
@@ -764,6 +790,8 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.drag = nil
 	}
 	switch m.overlay {
+	case "hubs":
+		return m, m.hubKey(k)
 	case "yank":
 		return m, m.yankKey(k)
 	case "help":
@@ -811,6 +839,9 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "?":
 		m.overlay, m.helpScroll = "help", 0
+		return m, nil
+	case "H":
+		m.openHubs()
 		return m, nil
 	case "M":
 		m.mouse = !m.mouse
@@ -1104,11 +1135,7 @@ func (m *Model) actions() []action {
 			action{"try", "try uname", []string{"x", "enter"}, ok && row.Online, func() tea.Cmd { return m.tryWorker(row.Name) }},
 			action{"ssh", "longarm ssh", []string{"s"}, ok && row.InHub && !m.toolBusy, func() tea.Cmd { return m.runProcess("longarm ssh "+row.Name, "ssh", row.Name) }},
 			action{"ssh-config", "set up SSH alias", []string{"S"}, live && !m.toolBusy && companion.ValidWorkerName(row.Name) == nil, func() tea.Cmd {
-				args := []string{"companion", "ssh-config"}
-				if m.hub != nil {
-					args = append(args, "--hub", m.hub.ID)
-				}
-				return m.runTool("SSH alias for "+row.Name, append(args, row.Name)...)
+				return m.runTool("SSH alias for "+row.Name, "companion", "ssh-config", row.Name)
 			}},
 			action{"remotes", "hc/herdr remote", []string{"R"}, ok && row.SSHHost != "" && !m.toolBusy, func() tea.Cmd {
 				return m.runTool("Register "+row.Name+" in hc/herdr", "companion", "remotes", row.Name)

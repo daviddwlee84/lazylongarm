@@ -18,6 +18,9 @@ plan.
 |---|---|
 | What is configured, is this machine enrolled | `lazylongarm status --json` (add `--doctor`) |
 | Hub health (service, healthz, ports, NSG, enrollment) | `lazylongarm hub status --json` |
+| Check client directories, current and default hub (local only) | `lazylongarm hub list --json` |
+| Preview saving a different default | `lazylongarm hub use <id> --dry-run --json` |
+| Check SSH alias resolution without rewriting aliases | `lazylongarm companion ssh-config <worker> --check --json` |
 | Preview a hub install | `lazylongarm hub setup --host <ssh-alias> --address <dns-or-ip> [--cloud azure\|none] --dry-run --json` |
 | Apply it (after the user approved the plan) | same flags plus `--yes --json` |
 | Preview adding a worker | `lazylongarm worker add <ssh-alias> [--name N] [--label k=v] [--service system\|user] --dry-run --json` |
@@ -53,6 +56,15 @@ in their terminal, or use `--service user`), `step-failed`, `step-unknown`
 `canceled` (exit 130).
 
 ## Behaviour to rely on
+
+- Use `--hub <id>` for a single command. It overrides `LAZYLONGARM_HUB` and
+  `default_hub`. Only save a new default with explicit approval. Register a
+  second already joined client with `hub import --id <id> --longarm-config-dir
+  <dir>` using a distinct directory. Switching clients never reassigns a worker.
+- Multi-hub aliases are `longarm-<hub>-<worker>`; existing aliases do not
+  follow a switch. `pending_manual` means put the Include before the first
+  Host or Match and recheck. `--remove` affects the whole alias file and
+  requires `--all-hubs` when multiple hubs are configured.
 
 - Every apply is a plan of steps with Check → Apply → Verify. Rerunning the
   same command skips steps already in place; the journal is in

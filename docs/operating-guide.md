@@ -29,6 +29,43 @@ never collected by lazylongarm: the terminal is handed to `ssh`/`sudo` and
 returned afterwards. Without a terminal these become `ssh-auth-required` /
 `sudo-password-required` errors with a fix command.
 
+## Switching client hubs
+
+Keep one `[[hubs]]` entry per hub in the same lazylongarm config. Each client
+needs its own Longarm directory. After signing in to the second hub with
+Longarm in a separate directory, register it here (no credentials are copied):
+
+```sh
+lazylongarm hub import --id team --longarm-config-dir "$HOME/.config/longarm-team"
+lazylongarm hub list                    # local address and CA checks, not a live login
+lazylongarm --hub team                  # just this dashboard
+lazylongarm worker ls --hub team        # just this command
+export LAZYLONGARM_HUB=team             # this shell and its children
+unset LAZYLONGARM_HUB                   # back to the saved default
+lazylongarm hub use team --dry-run      # review legacy target and forward ownership
+lazylongarm hub use team                # confirm and save default_hub
+```
+
+Use `H` in the dashboard, `j`/`k` and `Enter` to switch, or `Esc` to cancel.
+Open `H` again and press `D` to review saving the current hub. Close a panel
+tunnel and let pending changes finish first. Explicit `--hub` wins over the
+shell selection, which wins over `default_hub`. A dashboard keeps its own
+selection when it runs commands. For unattended changes use `hub use ID --yes`.
+
+With multiple hubs, use distinct absolute `config_dir` paths. If a client
+is missing, conflicts with another directory or disagrees with the recorded
+address or CA, inspect `hub list` and correct `settings edit`. A temporary
+selection never reassigns an unscoped target or forward. Saving a new default
+pins those entries to the previous one. Target IDs must be unique across hubs;
+worker names can repeat. New SSH aliases include the hub ID, for example
+`longarm-team-build`; existing short names keep their original route.
+
+Switching does not move workers, running jobs, forwards or login services.
+Native `longarm` still uses its own `--config-dir` or `LONGARM_CONFIG_DIR`.
+If an old login service calls `forward up --wait-daemon` without a hub, review
+`lazylongarm daemon install --hub ID --dry-run` and reinstall for its intended
+hub before relying on automatic forwards in a multi-hub configuration.
+
 ## Hub setup
 
 Requirements on the hub machine: Debian/Ubuntu with systemd, `sudo`, `curl`,
@@ -532,11 +569,23 @@ herdr find them:
 
 An Include that already covers the file (yours, or a glob such as
 `Include ~/.ssh/conf.d/*.conf` with `[companions.ssh] file` pointing there)
-counts, and nothing is edited. When chezmoi manages `~/.ssh/config`, or with
-`--include no`, lazylongarm does not edit it (chezmoi apply would undo that)
-and prints the line instead: put it at the top of the file's source once;
-OpenSSH skips a glob that matches nothing, so the line is safe on every
-machine. `--include yes` edits the file anyway.
+counts, and nothing is edited. An Include inside a `Host` or `Match` block
+is conditional: blank lines do not end that block. If the alias does not
+resolve, check the reported line and put a global Include before the first
+`Host` or `Match`. The tool never moves user-authored rules.
+
+`--include no` leaves the root file alone. With `auto`, a chezmoi `create_`
+source only seeds the target, so interactive setup offers a backed-up edit.
+For continuously managed files edit the chezmoi source instead. `--include yes`
+explicitly requests the marked block. A `pending_manual` result is not a usable
+alias yet: after editing, run `lazylongarm companion ssh-config worker-1 --check`
+to check resolution without rewriting aliases or fetching host keys. Registration
+through Longarm waits for successful resolution.
+
+With multiple hubs, `--hub team` selects `longarm-team-worker-1` instead of
+`longarm-worker-1`. The generated `HostKeyAlias` still matches the entry in
+that client's `known_hosts`. `--remove` concerns the entire alias file, not
+just the currently selected hub. With multiple hubs it also requires `--all-hubs`.
 
 ```toml
 [companions.ssh]

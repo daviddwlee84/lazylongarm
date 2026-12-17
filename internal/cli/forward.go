@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,11 +35,11 @@ reads the page title when the service speaks HTTP.
 
 Ad-hoc forwards need no setup and live only until stopped (or the longarm
 daemon restarts). Long-lived services can be saved as named profiles
-([[forwards]] in the config): "forward up" opens them all again.`,
+([[forwards]] in the config): "forward up" reopens the selected hub's profiles.`,
 		Example: `  lazylongarm forward start worker-1 3000                 # http://127.0.0.1:3000/
   lazylongarm forward start worker-1 3000 13000 --save grafana --open
   lazylongarm forward ls
-  lazylongarm forward up                                  # every saved profile
+  lazylongarm forward up                                  # every saved profile for this hub
   lazylongarm forward down grafana                        # or a local port, or --all
   lazylongarm forward edit grafana --name metrics          # rename; or --local, --path, …
   lazylongarm forward rm grafana`,
@@ -68,7 +69,7 @@ func (o *options) forwardClient(hubID string) (*longarm.Client, error) {
 // forwardRows lists profiles and running forwards for one hub's client.
 func (o *options) forwardRows(ctx context.Context, client *longarm.Client) ([]forward.Row, error) {
 	running, err := client.Forwards(ctx)
-	rows := forward.Merge(o.cfg.Forwards, running, func(p int) bool { return forward.PortBusy("", p) })
+	rows := forward.Merge(o.cfg.ScopedForwards(), running, func(p int) bool { return forward.PortBusy("", p) })
 	return rows, err
 }
 
@@ -220,6 +221,11 @@ func (o *options) startForward(cmd *cobra.Command, client *longarm.Client, req f
 	ctx := cmd.Context()
 	errOut := cmd.ErrOrStderr()
 	th := o.theme(errOut)
+	if f.save != "" {
+		if err := checkForwardOwner(o.cfg, f.save, req.LocalPort()); err != nil {
+			return forwardResult{}, err
+		}
+	}
 	p := forward.Plan{}
 	if checked != nil {
 		p = *checked
@@ -269,13 +275,16 @@ func (o *options) startForward(cmd *cobra.Command, client *longarm.Client, req f
 	}
 	path := f.path
 	if f.save != "" {
-		prof := config.Forward{Name: f.save, Worker: req.Worker, Remote: req.Remote, Path: path, Hub: f.hubID, CreatedAt: time.Now().UTC().Format(time.RFC3339)}
+		prof := config.Forward{Name: f.save, Worker: req.Worker, Remote: req.Remote, Path: path, Hub: selectedForwardHub(o.cfg), CreatedAt: time.Now().UTC().Format(time.RFC3339)}
 		if req.Local > 0 {
 			if _, rp, _ := config.SplitRemote(req.Remote); rp != req.Local {
 				prof.Local = req.Local
 			}
 		}
 		if err := o.cfg.Update(func(c *config.Config) error {
+			if err := checkForwardSnapshot(c, o.cfg, f.save); err != nil {
+				return err
+			}
 			if old, ok := c.ForwardByName(f.save); ok && path == "" {
 				prof.Path = old.Path
 			}
@@ -447,28 +456,20 @@ func forwardUpCommand(o *options) *cobra.Command {
 	var waitDaemon time.Duration
 	c := &cobra.Command{
 		Use:   "up [name...]",
-		Short: "Start saved profiles (all of them by default); running ones are left alone",
+		Short: "Start saved profiles of the selected hub; running ones are left alone",
 		Args:  cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := o.load(); err != nil {
 				return err
 			}
+			// Pre-profile login services ran forward up --wait-daemon with no
+			// hub. Never silently redirect those units when the default changes.
+			if waitDaemon > 0 && hubID == "" && len(o.cfg.Hubs) > 1 {
+				return usage("--wait-daemon with multiple hubs requires --hub; for an old login service, reinstall with lazylongarm daemon install --hub <id>")
+			}
 			profiles, err := o.pickForwards(args, all || len(args) == 0)
 			if err != nil {
 				return err
-			}
-			if hubID != "" {
-				h, ok := o.cfg.Hub(hubID)
-				if !ok {
-					return usage("no hub %q in %s", hubID, o.cfg.Path())
-				}
-				kept := profiles[:0]
-				for _, p := range profiles {
-					if p.Hub == h.ID || (p.Hub == "" && h.ID == o.cfg.DefaultHub) {
-						kept = append(kept, p)
-					}
-				}
-				profiles = kept
 			}
 			if len(profiles) == 0 {
 				if waitDaemon > 0 {
@@ -476,22 +477,14 @@ func forwardUpCommand(o *options) *cobra.Command {
 				}
 				return usage("no saved forwards; save one with: lazylongarm forward start <worker> <port> --save NAME")
 			}
+			client, err := o.forwardClient(hubID)
+			if err != nil {
+				return err
+			}
 			if waitDaemon > 0 && !dryRun {
-				// At login the daemon's login service may still be starting;
-				// a forward started first would start a daemon of its own.
-				waited := map[string]bool{}
-				for _, prof := range profiles {
-					if waited[prof.Hub] {
-						continue
-					}
-					waited[prof.Hub] = true
-					client, err := o.forwardClient(prof.Hub)
-					if err != nil {
-						return err
-					}
-					if _, err := flows.WaitDaemon(cmd.Context(), client, waitDaemon); err != nil {
-						return err
-					}
+				// Wait once for the selected hub's login service.
+				if _, err := flows.WaitDaemon(cmd.Context(), client, waitDaemon); err != nil {
+					return err
 				}
 			}
 			type upResult struct {
@@ -508,10 +501,6 @@ func forwardUpCommand(o *options) *cobra.Command {
 			failed := 0
 			th := o.theme(cmd.ErrOrStderr())
 			for _, prof := range profiles {
-				client, err := o.forwardClient(prof.Hub)
-				if err != nil {
-					return err
-				}
 				r := forward.Request{Name: prof.Name, Worker: prof.Worker, Remote: prof.Remote, Local: prof.LocalPort()}
 				pctx, cancel := context.WithTimeout(cmd.Context(), 60*time.Second)
 				p := forward.Preflight(pctx, forward.ClientDeps(client), r)
@@ -576,7 +565,7 @@ func forwardUpCommand(o *options) *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().BoolVar(&all, "all", false, "every saved profile (the default without names)")
+	c.Flags().BoolVar(&all, "all", false, "every saved profile of this hub (the default without names)")
 	c.Flags().BoolVar(&dryRun, "dry-run", false, "run the checks only")
 	c.Flags().StringVar(&hubID, "hub", "", "only the profiles of this hub")
 	c.Flags().DurationVar(&waitDaemon, "wait-daemon", 0, "first wait up to this long for the client daemon (the login service uses 2m)")
@@ -584,14 +573,54 @@ func forwardUpCommand(o *options) *cobra.Command {
 	return c
 }
 
-// pickForwards resolves profile names (all: every profile).
+func selectedForwardHub(c *config.Config) string {
+	if h, ok := c.Hub(""); ok {
+		return h.ID
+	}
+	return ""
+}
+
+func scopedForward(c *config.Config, name string) (*config.Forward, bool) {
+	f, ok := c.ForwardByName(name)
+	if !ok || !c.InScope(f.Hub) {
+		return nil, false
+	}
+	return f, true
+}
+
+// Profile names and local ports are unique across the entire file. Check both
+// before starting a listener so a foreign profile cannot be overwritten.
+func checkForwardOwner(c *config.Config, name string, port int) error {
+	if f, exists := c.ForwardByName(name); exists && !c.InScope(f.Hub) {
+		return usage("forward %q belongs to another hub; choose a different name", name)
+	}
+	for _, f := range c.Forwards {
+		if f.Name != name && f.LocalPort() == port {
+			return usage("local port %d is reserved by another saved forward", port)
+		}
+	}
+	return nil
+}
+
+// Update holds the config lock but reads a fresh, unscoped document. A
+// concurrent edit may have reassigned a name (or the implicit default).
+func checkForwardSnapshot(fresh, before *config.Config, name string) error {
+	old, had := before.ForwardByName(name)
+	now, has := fresh.ForwardByName(name)
+	if had != has || (had && (*old != *now || (old.Hub == "" && before.DefaultID() != fresh.DefaultID()))) {
+		return fmt.Errorf("forward %q changed: %w", name, config.ErrConflict)
+	}
+	return nil
+}
+
+// pickForwards resolves profile names within the selected hub.
 func (o *options) pickForwards(names []string, all bool) ([]config.Forward, error) {
 	if all {
-		return o.cfg.Forwards, nil
+		return o.cfg.ScopedForwards(), nil
 	}
 	var out []config.Forward
 	for _, n := range names {
-		f, ok := o.cfg.ForwardByName(n)
+		f, ok := scopedForward(o.cfg, n)
 		if !ok {
 			return nil, usage("no saved forward %q (lazylongarm forward ls lists them)", n)
 		}
@@ -665,7 +694,7 @@ func forwardDownCommand(o *options) *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().BoolVar(&all, "all", false, "stop every forward of this user on this machine, ad-hoc ones too")
+	c.Flags().BoolVar(&all, "all", false, "stop every forward of the selected client, ad-hoc ones too")
 	c.Flags().StringVar(&hubID, "hub", "", "hub id (default: the default hub)")
 	c.ValidArgsFunction = o.completeForwardNames
 	return c
@@ -677,6 +706,9 @@ func (o *options) forwardPort(arg string) (int, error) {
 		return 0, err
 	}
 	if f, ok := o.cfg.ForwardByName(arg); ok {
+		if !o.cfg.InScope(f.Hub) {
+			return 0, usage("forward %q belongs to another hub", arg)
+		}
 		return f.LocalPort(), nil
 	}
 	p, err := strconv.Atoi(arg)
@@ -725,6 +757,9 @@ func forwardRemoveCommand(o *options) *cobra.Command {
 			}
 			if err := o.cfg.Update(func(c *config.Config) error {
 				for _, n := range args {
+					if err := checkForwardSnapshot(c, o.cfg, n); err != nil {
+						return err
+					}
 					c.RemoveForward(n)
 				}
 				return nil
@@ -770,7 +805,7 @@ func forwardOpenCommand(o *options) *cobra.Command {
 				return err
 			}
 			u := ""
-			if f, ok := o.cfg.ForwardByName(args[0]); ok {
+			if f, ok := scopedForward(o.cfg, args[0]); ok {
 				u = f.URL()
 			} else {
 				p, err := o.forwardPort(args[0])
@@ -789,13 +824,19 @@ func forwardOpenCommand(o *options) *cobra.Command {
 	}
 }
 
-func (o *options) completeForwardNames(_ *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
+func (o *options) completeForwardNames(cmd *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
 	cfg := o.completionConfig()
 	if cfg == nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
+	view := *cfg
+	if id, _ := cmd.Flags().GetString("hub"); id != "" {
+		view.ActiveHub = id
+	} else if view.ActiveHub == "" {
+		view.ActiveHub = os.Getenv("LAZYLONGARM_HUB")
+	}
 	var pairs [][2]string
-	for _, f := range cfg.Forwards {
+	for _, f := range view.ScopedForwards() {
 		pairs = append(pairs, [2]string{f.Name, fmt.Sprintf("%s:%s -> :%d", f.Worker, f.Remote, f.LocalPort())})
 	}
 	return candidates(args, pairs), cobra.ShellCompDirectiveNoFileComp

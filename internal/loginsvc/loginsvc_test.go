@@ -115,6 +115,9 @@ func TestSuffixAndConfigDir(t *testing.T) {
 			t.Errorf("forward unit lacks %q:\n%s", want, f)
 		}
 	}
+	if strings.Contains(f, "LONGARM_CONFIG_DIR") {
+		t.Errorf("pinned forward-up must not override other hubs' default directories:\n%s", f)
+	}
 	if !runsDaemon(d) {
 		t.Error("runsDaemon systemd")
 	}

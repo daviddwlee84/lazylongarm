@@ -172,6 +172,11 @@ func BuildWorkerAdd(req WorkerRequest, f *hostprobe.Facts, deps WorkerDeps) (*pl
 	if err := ValidateWorker(req, f); err != nil {
 		return nil, err
 	}
+	if deps.Config != nil {
+		if err := deps.Config.CheckTargetOwner(req.Name, req.Hub.ID); err != nil {
+			return nil, err
+		}
+	}
 	if deps.PollInterval == 0 {
 		deps.PollInterval = 3 * time.Second
 	}
@@ -505,8 +510,7 @@ echo "longarmd started (pid $!)"`, args...))
 			// Re-read under the lock: another `worker add` may have saved
 			// its own target while this one was busy for minutes.
 			if err := deps.Config.Update(func(c *config.Config) error {
-				c.UpsertTarget(t)
-				return nil
+				return c.UpsertTarget(t)
 			}); err != nil {
 				return err
 			}

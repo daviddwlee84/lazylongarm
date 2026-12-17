@@ -164,8 +164,8 @@ func TestSSHConfigLeavesChezmoiAndNoIncludeAlone(t *testing.T) {
 				t.Fatalf("warnings %v", p.Warnings)
 			}
 			results, err := (&plan.Runner{}).Run(context.Background(), p, plan.NewEnv(), p.Digest())
-			if err == nil || results[1].Status != plan.Failed || !strings.Contains(results[1].Fix, "--include yes") {
-				t.Fatalf("resolve must fail with a fix: %v %+v", err, results)
+			if err == nil || results[1].Status != plan.PendingManual || !strings.Contains(results[1].Fix, "--include yes") {
+				t.Fatalf("resolve must indicate a manual step with a fix: %v %+v", err, results)
 			}
 			if _, err := os.Stat(req.UserConfig); !os.IsNotExist(err) {
 				t.Fatal("~/.ssh/config was written")

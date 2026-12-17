@@ -91,7 +91,7 @@ func Merge(cfg *config.Config, nodes []longarm.Node) []Row {
 		order = append(order, n.Name)
 	}
 	if cfg != nil {
-		for _, t := range cfg.Targets {
+		for _, t := range cfg.ScopedTargets() {
 			name := t.WorkerName
 			if name == "" {
 				name = t.ID

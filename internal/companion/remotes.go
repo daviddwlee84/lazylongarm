@@ -141,6 +141,21 @@ func Find(list []Remote, sshHost, name string) (Remote, bool) {
 	return Remote{}, false
 }
 
+// FindScopedLongarm only recognizes the fixed alias in multi-hub setups.
+// A bare longarm ssh command has no stable hub binding.
+func FindScopedLongarm(list []Remote, hubID, worker string) (Remote, bool) {
+	if hubID == "" {
+		return FindLongarm(list, worker)
+	}
+	host := ScopedAlias(hubID, worker)
+	for _, r := range list {
+		if r.Target == host {
+			return r, true
+		}
+	}
+	return Remote{}, false
+}
+
 // FindLongarm returns the entry that reaches worker through Longarm: the
 // alias longarm-<worker>, or hc's --via 'longarm ssh <worker> --'.
 func FindLongarm(list []Remote, worker string) (Remote, bool) {

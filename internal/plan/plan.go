@@ -20,20 +20,24 @@ import (
 	"github.com/daviddwlee84/lazylongarm/internal/secret"
 )
 
+// ErrPendingManual stops the plan until the user completes a manual step.
+var ErrPendingManual = errors.New("manual configuration required")
+
 // Status of one step.
 type Status string
 
 const (
-	Pending   Status = "pending"
-	Running   Status = "running"
-	Skipped   Status = "skipped" // Check found it already satisfied
-	Done      Status = "done"
-	Failed    Status = "failed"
-	Unknown   Status = "unknown" // outcome not confirmed; inspect before retrying
-	NeedsAuth Status = "needs_auth"
-	NeedsSudo Status = "needs_sudo"
-	Stopped   Status = "stopped"  // not attempted because the run stopped
-	Verified  Status = "verified" // a read-only step ran and confirmed its expectation
+	Pending       Status = "pending"
+	PendingManual Status = "pending_manual"
+	Running       Status = "running"
+	Skipped       Status = "skipped" // Check found it already satisfied
+	Done          Status = "done"
+	Failed        Status = "failed"
+	Unknown       Status = "unknown" // outcome not confirmed; inspect before retrying
+	NeedsAuth     Status = "needs_auth"
+	NeedsSudo     Status = "needs_sudo"
+	Stopped       Status = "stopped"  // not attempted because the run stopped
+	Verified      Status = "verified" // a read-only step ran and confirmed its expectation
 )
 
 // Action is one effect shown in Review: where it runs and what it does.

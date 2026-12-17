@@ -239,7 +239,9 @@ func Merge(c *config.Config, p Payload) (MergeResult, error) {
 	for _, t := range p.Targets {
 		t.Hub = in.ID
 		old, found := targetByID(c, t.ID)
-		c.UpsertTarget(t)
+		if err := c.UpsertTarget(t); err != nil {
+			return res, err
+		}
 		switch {
 		case !found:
 			res.TargetsAdded = append(res.TargetsAdded, t.ID)

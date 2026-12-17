@@ -121,7 +121,7 @@ func (o *options) apply(cmd *cobra.Command, p *plan.Plan, env *plan.Env, ao appl
 			return results, nil
 		}
 		var step *plan.StepError
-		if !interactive || !errors.As(err, &step) || ctx.Err() != nil {
+		if !interactive || !errors.As(err, &step) || step.Result.Status == plan.PendingManual || ctx.Err() != nil {
 			return results, err
 		}
 		title := fmt.Sprintf("Step %d failed: %s — %s", step.Index+1, step.Result.Title, truncate(step.Result.Message, 300))
@@ -185,6 +185,8 @@ func (t *textObserver) Finished(i int, r plan.Result) {
 		fmt.Fprintf(t.w, "  %s\n", t.th.Info.Render("↷ already in place"))
 	case plan.Verified:
 		fmt.Fprintf(t.w, "  %s %s\n", t.th.OK.Render("✓ verified"), t.th.Muted.Render(d.String()))
+	case plan.PendingManual:
+		fmt.Fprintf(t.w, "  %s %s\n", t.th.Warn.Render("! pending_manual:"), r.Message)
 	case plan.Unknown:
 		fmt.Fprintf(t.w, "  %s %s\n", t.th.Warn.Render("? outcome unknown:"), r.Message)
 	case plan.NeedsAuth, plan.NeedsSudo:
