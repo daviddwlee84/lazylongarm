@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.0 — 2026-12-17
+
+- Fleet: press `S` to review and save a `longarm-<worker>` SSH alias for
+  the selected worker. Use it in OpenSSH, Herdr or VS Code Remote-SSH over
+  Longarm's mTLS channel. Lowercase `s` still opens a one-off shell.
+- Fleet: `y` now opens a copy menu. Use `yy` for the original details,
+  `yc` for the SSH config, `ya` for the alias, `yn` for the worker name
+  or `yi` for an IP address. Choose among multiple addresses when available.
+  Copying the config does not fetch host keys or edit files; use `S` for setup.
+
 ## v0.8.2 — 2026-12-02
 
 - `daemon status|install|uninstall|restart`: keep this machine's Longarm

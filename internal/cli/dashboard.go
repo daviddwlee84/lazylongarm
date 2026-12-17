@@ -48,7 +48,7 @@ func runDashboard(parent context.Context, o *options) error {
 		},
 		// Wizards run as the same Cobra commands, in-process, on the
 		// terminal Bubble Tea releases for the handoff.
-		RunCommand: func(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) error {
+		RunCommand: func(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) (string, error) {
 			ctx, stop := signal.NotifyContext(ctx, os.Interrupt) // Ctrl+C ends this command only
 			defer stop()
 			if o.configPath != "" {
@@ -63,7 +63,10 @@ func runDashboard(parent context.Context, o *options) error {
 			root.SetIn(in)
 			root.SetOut(out)
 			root.SetErr(errOut)
-			return root.ExecuteContext(ctx)
+			var status string
+			sub.dashboardStatus = &status
+			err := root.ExecuteContext(ctx)
+			return status, err
 		},
 		Refresh:   refresh,
 		OpenURL:   openBrowser,

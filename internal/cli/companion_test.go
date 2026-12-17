@@ -113,6 +113,76 @@ func TestCompanionStatusSurvivesAListError(t *testing.T) {
 	}
 }
 
+func TestDashboardSSHAliasIncomplete(t *testing.T) {
+	for _, tc := range []struct {
+		name, include       string
+		chezmoi, fetchFails bool
+	}{
+		{"manual", "no", false, false},
+		{"managed", "auto", true, false},
+		{"host key failure", "no", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			cfg := `default_hub = "first"
+[[hubs]]
+id = "first"
+mode = "public"
+address = "first.example.com:7443"
+[[hubs]]
+id = "other"
+mode = "public"
+address = "other.example.com:7443"
+config_dir = "other-client"
+[companions.ssh]
+file = "~/.ssh/aliases.conf"
+include = "` + tc.include + `"
+`
+			path := filepath.Join(home, "config.toml")
+			if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			tools := fakeTools("")
+			if tc.chezmoi {
+				tools.LookPath = func(string) (string, error) { return "chezmoi", nil }
+			}
+			fetchErr := errors.New("host key fetch failed")
+			root, o := New(Dependencies{Companion: tools, Longarm: func(_ context.Context, dir string, args ...string) ([]byte, error) {
+				if dir != "other-client" || strings.Join(args, " ") != "ssh-config worker-1" {
+					t.Errorf("unexpected client %q or args %v", dir, args)
+				}
+				if tc.fetchFails {
+					return nil, fetchErr
+				}
+				return []byte("Host longarm-worker-1\n  ProxyCommand longarm proxy worker-1\n"), nil
+			}})
+			var status string
+			o.dashboardStatus = &status
+			root.SetOut(io.Discard)
+			root.SetErr(io.Discard)
+			root.SetArgs([]string{"--config", path, "companion", "ssh-config", "--hub", "other", "worker-1", "--yes"})
+			err := root.ExecuteContext(context.Background())
+			if err == nil {
+				t.Fatal("unresolved alias reported as ready")
+			}
+			if _, e := os.Stat(companion.UserSSHConfig(home)); !errors.Is(e, os.ErrNotExist) {
+				t.Fatal("unexpected SSH config edit", e)
+			}
+			_, fileErr := os.Stat(filepath.Join(home, ".ssh", "aliases.conf"))
+			if tc.fetchFails {
+				if !errors.Is(err, fetchErr) || status != "" || !errors.Is(fileErr, os.ErrNotExist) {
+					t.Fatalf("fetch failure: %v, status %q, file %v", err, status, fileErr)
+				}
+			} else if fileErr != nil || !strings.Contains(status, "Include ~/.ssh/aliases.conf") {
+				t.Fatalf("manual setup: %v, status %q, file %v", err, status, fileErr)
+			}
+		})
+	}
+}
+
 func TestCompanionSSHConfigAndLongarmRemotesDryRun(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

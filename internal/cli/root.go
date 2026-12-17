@@ -66,13 +66,14 @@ type Dependencies struct {
 }
 
 type options struct {
-	configPath string
-	json       bool
-	color      string
-	deps       Dependencies
-	in         io.Reader
-	out, err   io.Writer
-	cfg        *config.Config
+	configPath      string
+	json            bool
+	color           string
+	deps            Dependencies
+	in              io.Reader
+	out, err        io.Writer
+	cfg             *config.Config
+	dashboardStatus *string // non-nil only during a dashboard command handoff
 }
 
 // Execute is the process boundary.

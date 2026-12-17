@@ -15,6 +15,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/daviddwlee84/lazylongarm/internal/companion"
 	"github.com/daviddwlee84/lazylongarm/internal/config"
 	"github.com/daviddwlee84/lazylongarm/internal/connection"
 	"github.com/daviddwlee84/lazylongarm/internal/fleet"
@@ -30,7 +31,7 @@ type Options struct {
 	Ctx        context.Context
 	Config     *config.Config
 	ReloadCfg  func() (*config.Config, error)
-	RunCommand func(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) error
+	RunCommand func(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) (status string, err error)
 	Refresh    time.Duration
 	Color      bool
 	OpenURL    func(string) error
@@ -66,7 +67,9 @@ type Model struct {
 	focusDetail   bool
 	detailScroll  int
 	detailFollow  bool   // keep the job log scrolled to its tail
-	overlay       string // "", "help", "confirm"
+	overlay       string // "", "help", "confirm", "yank"
+	yankMenu      yankMenu
+	copyGen       uint64
 	confirm       *confirmation
 	confirmFocus  int // 0 = the confirm button, 1 = Cancel (default)
 	helpScroll    int
@@ -428,8 +431,9 @@ func (m *Model) Close() {
 }
 
 type toolDoneMsg struct {
-	label string
-	err   error
+	status string // optional detail from the command, including partial results
+	label  string
+	err    error
 }
 
 // runTool hands the terminal to the same Cobra command used standalone.
@@ -450,7 +454,7 @@ func (m *Model) startTool(label string, quiet bool, args []string) tea.Cmd {
 	m.toolBusy = true
 	m.setStatus("pending", label+"…")
 	task := &terminalTask{ctx: m.opts.Ctx, args: args, run: m.opts.RunCommand, quiet: quiet}
-	return tea.Exec(task, func(err error) tea.Msg { return toolDoneMsg{label: label, err: err} })
+	return tea.Exec(task, func(err error) tea.Msg { return toolDoneMsg{label: label, status: task.status, err: err} })
 }
 
 // runJob opens the `job run` form (worker preselected; "" = auto) and, when
@@ -512,7 +516,8 @@ func (m *Model) runProcess(label string, args ...string) tea.Cmd {
 type terminalTask struct {
 	ctx         context.Context
 	args        []string
-	run         func(context.Context, []string, io.Reader, io.Writer, io.Writer) error
+	run         func(context.Context, []string, io.Reader, io.Writer, io.Writer) (string, error)
+	status      string
 	in          io.Reader
 	out, errOut io.Writer
 	quiet       bool // no pause after a success
@@ -522,7 +527,8 @@ func (t *terminalTask) SetStdin(in io.Reader)   { t.in = in }
 func (t *terminalTask) SetStdout(out io.Writer) { t.out = out }
 func (t *terminalTask) SetStderr(out io.Writer) { t.errOut = out }
 func (t *terminalTask) Run() error {
-	err := t.run(t.ctx, t.args, t.in, t.out, t.errOut)
+	status, err := t.run(t.ctx, t.args, t.in, t.out, t.errOut)
+	t.status = status
 	if errors.Is(err, wizard.ErrCanceled) || errors.Is(err, context.Canceled) {
 		return err
 	}
@@ -687,6 +693,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		switch {
+		case msg.status != "" && msg.err != nil:
+			m.setStatus("warn", msg.status)
+		case msg.status != "":
+			m.setStatus("ok", msg.status)
 		case msg.err == nil:
 			m.setStatus("ok", msg.label+": done")
 		case errors.Is(msg.err, wizard.ErrCanceled), errors.Is(msg.err, context.Canceled):
@@ -717,6 +727,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.BackgroundColorMsg:
 		m.th = theme.New(m.opts.Color, msg.IsDark())
 		return m, nil
+	case sshConfigMsg:
+		if msg.gen != m.copyGen {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.setStatus("err", "SSH config: "+shortErr(msg.err))
+			return m, nil
+		}
+		return m, m.copyText("SSH config for "+msg.worker+" (no host key fetch)", msg.text)
 	case copiedMsg:
 		if msg.err != nil {
 			m.setStatus("ok", "copied "+msg.what+" (through the terminal; local clipboard: "+shortErr(msg.err)+")")
@@ -745,6 +764,8 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.drag = nil
 	}
 	switch m.overlay {
+	case "yank":
+		return m, m.yankKey(k)
 	case "help":
 		l := m.layout()
 		switch k {
@@ -800,6 +821,10 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "y":
+		if m.tab == tabFleet {
+			m.openYank()
+			return m, nil
+		}
 		return m, m.yank()
 	case "pgdown", "pgup":
 		l := m.layout()
@@ -1078,6 +1103,13 @@ func (m *Model) actions() []action {
 			}},
 			action{"try", "try uname", []string{"x", "enter"}, ok && row.Online, func() tea.Cmd { return m.tryWorker(row.Name) }},
 			action{"ssh", "longarm ssh", []string{"s"}, ok && row.InHub && !m.toolBusy, func() tea.Cmd { return m.runProcess("longarm ssh "+row.Name, "ssh", row.Name) }},
+			action{"ssh-config", "set up SSH alias", []string{"S"}, live && !m.toolBusy && companion.ValidWorkerName(row.Name) == nil, func() tea.Cmd {
+				args := []string{"companion", "ssh-config"}
+				if m.hub != nil {
+					args = append(args, "--hub", m.hub.ID)
+				}
+				return m.runTool("SSH alias for "+row.Name, append(args, row.Name)...)
+			}},
 			action{"remotes", "hc/herdr remote", []string{"R"}, ok && row.SSHHost != "" && !m.toolBusy, func() tea.Cmd {
 				return m.runTool("Register "+row.Name+" in hc/herdr", "companion", "remotes", row.Name)
 			}},

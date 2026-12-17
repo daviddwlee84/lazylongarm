@@ -320,7 +320,7 @@ half may already be gone) and refuses workers without the label.
 
 | Tab | Shows | Actions |
 |---|---|---|
-| 1 Fleet | hub registry merged with managed targets: state, CPU, memory; details add path (relay/direct), labels, last seen. Revoked workers are hidden (`t` shows them) | `n` run a job on it (`job run`) · `f` forward one of its ports (then the Ports tab) · `a` add worker · `C` add a Colab worker · `P` add peer · `x`/Enter run `uname -a` · `s` `longarm ssh` · `R` register in hc/herdr · `D` dotfiles · `A` approve a pending node (admins) · `X` revoke (confirm; a Colab worker: `worker colab rm`, which also stops its VM) |
+| 1 Fleet | hub registry merged with managed targets: state, CPU, memory; details add path (relay/direct), labels, last seen. Revoked workers are hidden (`t` shows them) | `n` run a job on it (`job run`) · `f` forward one of its ports (then the Ports tab) · `a` add worker · `C` add a Colab worker · `P` add peer · `x`/Enter run `uname -a` · `s` `longarm ssh` · `S` set up SSH alias · `R` register in hc/herdr · `D` dotfiles · `A` approve a pending node (admins) · `X` revoke (confirm; a Colab worker: `worker colab rm`, which also stops its VM) |
 | 2 Jobs | active jobs (and the last 30 min; `t` shows all) with a live log tail that follows new output until you scroll up; a multi-line command (a `bash -lc` script) is one row, shown in full above the log | `n` run a job (`job run`, worker `auto`) · `f` follow log (`longarm logs -f`) · `K` kill (confirm, `--if-created-at`) |
 | 3 Hub | hub profile, `hub status` checks (incl. panel logins), `longarm doctor` | `S` hub setup · `p` panel (tunnel on/off, or the tailnet/public URL) · `U` panel login · `A` panel access |
 | 4 Ports | saved forward profiles merged with the forwards the longarm daemon runs (`up`, `down`, `ad-hoc`, `conflict`); details add the page title and the equivalent commands | `o`/Enter open in the browser · `u` start · `d` stop · `S` save an ad-hoc forward as a profile · `a` new forward (the `forward start` form) · `e` edit or rename a profile (the `forward edit` form) · `E` edit the config file in `$EDITOR` · `U` start every saved one · `X` delete a profile (confirm) |
@@ -333,7 +333,7 @@ After `n`, the form returns to the Jobs tab with the new job selected (`exec`
 mode runs in the handed-over terminal and creates no job).
 
 Global: `1`–`4`/←→/h l tabs · ↑↓/j k select · `gg`/`G` · Tab focus the right
-pane (j/k, PgUp/PgDn scroll it) · `y` copy the job log, the details, the open
+pane (j/k, PgUp/PgDn scroll it) · `y` open the Fleet copy menu or copy the job log, the open
 panel URL or a forward's URL · `r` refresh (auto every 5 s; `[tui] refresh_seconds`) · `M` mouse
 on/off · `?` help · `q` quit. A failed refresh keeps the last rows and marks
 them stale in the header.
@@ -476,6 +476,37 @@ and leave work that is already done alone.
 | `companion ferry pair` | writes the same ferry job on a sender and a receiver and checks both sides |
 
 ### Reaching workers through Longarm (`longarm-<worker>`)
+
+In **Fleet**, press `y` to choose what to copy. Use `j`/`k` and Enter, click
+an item, or press a second key. Esc cancels without changing the clipboard.
+
+| Keys | Clipboard contents |
+|---|---|
+| `yy` | The original Details text |
+| `yc` | OpenSSH `Host` block from `longarm ssh-config --no-fetch <worker>` |
+| `ya` | Just the `longarm-<worker>` alias, whether configured or not |
+| `yn` | Worker name |
+| `yi` | IP only, without the port. Choose one if several are available. |
+
+IP choices come from direct TCP or Tailscale endpoints and literal SSH hosts,
+not relay addresses or DNS lookups. Copying a config does not write files or
+fetch host keys. Use `S` for setup if the host key is not recorded yet.
+
+In **Fleet**, press `s` for a one-off shell or `S` to save an OpenSSH alias
+for the selected worker. Review the changes and choose **Apply**. If the
+dashboard shows an `Include` line, add it as described below before using
+`ssh longarm-worker-1` or entering `longarm-worker-1` in another app.
+`S` does not register the machine in any app.
+
+```sh
+lazylongarm companion ssh-config worker-1  # same setup as Fleet S
+longarm ssh-config worker-1                # print the Host block to stdout
+longarm ssh-config worker-1 | wl-copy      # copy on Wayland
+```
+
+To set up the alias and register it in Herdr in one review, use
+`lazylongarm companion remotes worker-1 --transport longarm --tool herdr`.
+Add `--switch` only to replace an existing direct SSH registration.
 
 Every worker runs a built-in sshd that is reachable only through
 `longarm proxy <worker>`, over the hub's mTLS channel: no ssh keys, no

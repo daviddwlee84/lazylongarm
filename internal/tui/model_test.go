@@ -146,12 +146,35 @@ func TestFleetCompanionActions(t *testing.T) {
 		t.Fatalf("managed row: %v", e)
 	}
 	m.selected[tabFleet] = "b" // in the hub only: no SSH host to reach it
-	if e := enabled(); e["remotes"] || e["dotfiles"] {
+	if e := enabled(); e["remotes"] || e["dotfiles"] || !e["ssh-config"] {
 		t.Fatalf("unmanaged row: %v", e)
 	}
 	m.Update(key("?"))
-	if !strings.Contains(viewText(m), "hc/herdr remote") || !strings.Contains(viewText(m), "dotfiles") {
+	if !strings.Contains(viewText(m), "set up SSH alias") || !strings.Contains(viewText(m), "hc/herdr remote") || !strings.Contains(viewText(m), "dotfiles") {
 		t.Fatal("help lacks companion actions")
+	}
+}
+
+func TestFleetSSHAliasSelection(t *testing.T) {
+	m := newModel()
+	m.opts.RunCommand = func(context.Context, []string, io.Reader, io.Writer, io.Writer) (string, error) { return "", nil }
+	m.cfg.Targets = []config.Target{{ID: "local", WorkerName: "not-in-hub"}}
+	n := nodes("worker-1", "revoked", "--all")
+	n[1].State = "revoked"
+	m.showRevoked = true
+	m.Update(refreshMsg{gen: m.refreshGen, nodes: n})
+	for _, name := range []string{"", "not-in-hub", "revoked", "--all"} {
+		m.selected[tabFleet] = name
+		if _, cmd := m.Update(key("S")); cmd != nil || m.toolBusy {
+			t.Fatalf("started alias setup for %q", name)
+		}
+	}
+	m.selected[tabFleet] = "worker-1"
+	if _, cmd := m.Update(key("S")); cmd == nil || !m.toolBusy || !strings.Contains(m.status, "worker-1") {
+		t.Fatalf("missing alias setup: %s", m.status)
+	}
+	if _, cmd := m.Update(key("S")); cmd != nil {
+		t.Fatal("started another setup during handoff")
 	}
 }
 
@@ -455,7 +478,7 @@ func TestMultilineCommandKeepsLayout(t *testing.T) {
 func fleetModel(t *testing.T) *Model {
 	t.Helper()
 	m := newModel()
-	m.opts.RunCommand = func(context.Context, []string, io.Reader, io.Writer, io.Writer) error { return nil }
+	m.opts.RunCommand = func(context.Context, []string, io.Reader, io.Writer, io.Writer) (string, error) { return "", nil }
 	m.whoami = &longarm.WhoAmI{Name: "laptop", Role: "admin"}
 	m.refreshGen = 1
 	m.Update(refreshMsg{gen: 1, nodes: []longarm.Node{

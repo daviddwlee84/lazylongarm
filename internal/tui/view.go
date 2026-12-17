@@ -185,6 +185,8 @@ func (m *Model) layout() layout {
 	l.zones = append(l.zones, zone{r: theme.Rect{X: l.tailX, Y: fy, W: ansi.StringWidth("? help"), H: 1}, kind: zHelp})
 
 	switch m.overlay {
+	case "yank":
+		m.layoutYank(&l)
 	case "help":
 		l.modalLines = m.helpLines()
 		mw := min(w-2, 78)
@@ -251,6 +253,8 @@ func (m *Model) View() tea.View {
 	lines = append(lines, m.body(l)...)
 	lines = append(lines, m.statusLine(), m.footer(l))
 	switch m.overlay {
+	case "yank":
+		lines = m.th.Overlay(lines, m.yankBox(l), l.modal.X, l.modal.Y)
 	case "help":
 		lines = m.th.Overlay(lines, m.helpBox(l), l.modal.X, l.modal.Y)
 	case "confirm":
@@ -826,7 +830,7 @@ func (m *Model) helpLines() []string {
 		k("1 2 3", "switch tab (also ←/→, h/l)"),
 		k("↑↓ j k", "select; gg / G first / last"),
 		k("tab", "focus the right pane (j/k, PgUp/PgDn scroll); shift+tab back"),
-		k("y", "copy the log / details / panel URL to the clipboard"),
+		k("y", "Fleet: copy details, SSH config, alias, IP or name; else copy log/URL"),
 		k("r", "refresh now (auto every "+m.opts.Refresh.String()+")"),
 		k("M", "mouse on/off (off = the terminal's own text selection)"),
 		k("q", "quit; Ctrl+C always quits"),
