@@ -56,6 +56,7 @@ func ExitCode(err error) int {
 
 // Dependencies are test seams.
 type Dependencies struct {
+	mounts   *mountOps // optional Finder test double
 	Terminal func(io.Reader, io.Writer) bool
 	RunTUI   func(ctx context.Context, opts *options) error
 	Exec     func(*exec.Cmd) error // runs a command attached to the terminal
@@ -210,7 +211,7 @@ operating guide with --skill.`,
 	pf.BoolVar(&o.json, "json", false, "machine-readable output (never prompts)")
 	pf.StringVar(&o.color, "color", "auto", "auto | always | never (NO_COLOR is honored in auto)")
 	root.Flags().Bool("skill", false, "print the bundled agent operating guide")
-	root.AddCommand(hubCommand(o), workerCommand(o), jobCommand(o), forwardCommand(o), daemonCommand(o), peerCommand(o), userCommand(o), statusCommand(o), settingsCommand(o), companionCommand(o), skillCommand(o), versionCommand(o), upgradeCommand(o))
+	root.AddCommand(hubCommand(o), workerCommand(o), jobCommand(o), forwardCommand(o), mountCommand(o), daemonCommand(o), peerCommand(o), userCommand(o), statusCommand(o), settingsCommand(o), companionCommand(o), skillCommand(o), versionCommand(o), upgradeCommand(o))
 	o.wireCompletion(root)
 	return root, o
 }

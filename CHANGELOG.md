@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.11.0 — 2026-12-18
+
+- On macOS, press `m` in Fleet or run `mount open <worker> --path <dir>`
+  to browse a worker directory in Finder via rclone and Longarm SFTP.
+  Use `--save <name>` and `mount open --profile <name>` to reuse a path.
+- NFS is read-only and listens on loopback without a separate login. Other
+  users on the Mac may be able to read the directory. Use `--backend webdav`
+  for an authenticated Finder Connect to Server URL. Write access requires
+  an explicit `--rw` on WebDAV and is never saved in a profile.
+- Sessions outlive the dashboard. Use `mount ls`, `mount close <id>` or
+  Finder Eject. Let pending uploads finish before disconnecting. Use
+  `mount doctor` to check local requirements without contacting the worker.
+
 ## v0.10.0 — 2026-12-17
 
 - Switch clients without changing the saved default: press `H` in the

@@ -55,6 +55,18 @@ in their terminal, or use `--service user`), `step-failed`, `step-unknown`
 (inspect the host; rerun with `--force-resume` only after the user agrees),
 `canceled` (exit 130).
 
+## Finder (macOS)
+
+- `mount doctor --json` checks local requirements. `mount ls --json` lists
+  sessions. `mount open <worker> --path <absolute-directory> --dry-run --json`
+  previews a read-only mount. Fleet `m` opens the form and `S` sets up SSH.
+- NFS is read-only but visible to local users. Use `--backend webdav` for an
+  authenticated loopback URL (Finder `⌘K`). `mount login <id>` belongs in the
+  user’s private terminal, never a transcript. Do not collect the password.
+- Only pass `--rw` for explicitly requested WebDAV edits. Profiles never
+  imply write approval. `mount close <id>` or Finder Eject ends a session;
+  check for pending writes with `mount ls`. Never purge recovery caches.
+
 ## Behaviour to rely on
 
 - Use `--hub <id>` for a single command. It overrides `LAZYLONGARM_HUB` and

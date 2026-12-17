@@ -852,7 +852,7 @@ func (m *Model) helpLines() []string {
 		"", t.Accent.Render("Symbols"),
 		"  "+t.OK.Render("●")+" online  "+t.Err.Render("●")+" offline / revoked  "+t.Warn.Render("◐")+" pending approval  "+t.Muted.Render("○")+" configured here, not in hub",
 		"  "+t.Muted.Render("Revoked workers stay in the hub's registry for good; Fleet hides them until t."),
-		"  "+t.Muted.Render("Wizards (a, P, S) and longarm commands (s, f) take over the"),
+		"  "+t.Muted.Render("Wizards (a, P, S, m) and longarm commands (s, f) take over the"),
 		"  "+t.Muted.Render("terminal and return here."),
 	)
 	return lines

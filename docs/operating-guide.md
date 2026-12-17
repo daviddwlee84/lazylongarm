@@ -494,6 +494,52 @@ profile, for example after a reboot. Two profiles cannot share a local port.
 another forward or program). `--json` is available for `ls`, `start` (with
 `--dry-run`: the checks and the exact `longarm` arguments), `up`, `down` and `rm`.
 
+## Finder mounts (macOS)
+
+Select a worker in Fleet and press `m` to browse a directory. Press `S` first
+if that worker has no verified SSH alias. Choose an absolute remote directory
+and review the hub, worker, access and Finder action. `M` still toggles mouse
+support. Mounts use local rclone and the worker's built-in SFTP server through
+Longarm; no SMB service, FUSE extension or remote installation is required.
+
+```sh
+lazylongarm mount doctor
+lazylongarm mount open worker-1 --path /data/results --dry-run
+lazylongarm mount open worker-1 --path /data/results --save results
+lazylongarm mount ls
+lazylongarm mount close <id>
+lazylongarm mount open --profile results
+```
+
+- **NFS** (default) opens the mounted directory in Finder. It is read-only
+  and listens on loopback, but NFS has no separate login. Other users of the
+  same Mac may be able to read the files. Use WebDAV on a shared machine.
+- **WebDAV:** `lazylongarm mount open worker-1 --path /data --backend webdav`.
+  Use the Finder login prompt, or press `⌘K` in Finder and paste the displayed
+  loopback URL. Choose Registered User. Reveal the temporary login only in a
+  private terminal (`lazylongarm mount login <id>`); do not save it in Keychain.
+  `--no-open` starts the service without opening Finder. `waiting` means the
+  URL is available, not that Finder mounted it. The URL and login are temporary.
+- Both use the worker service account's access. A directory is a browsing
+  root, not a new server-side permission boundary. Avoid trees with links to
+  sensitive data. `--hub` pins the client; switching dashboards never moves a
+  running mount. `--save` stores a named `[[mounts]]` profile bound to that
+  hub and client, not credentials, auto-start or write permission. Use a new
+  name if the original profile already exists.
+- To edit, close the read-only session first. Explicitly pass `--rw` with
+  WebDAV each time. Finder can create metadata files; edits, renames and
+  deletions affect the worker. The private VFS cache can retain local copies.
+  A successful Finder save is not proof that the upload has finished.
+- Close files before using Finder Eject or `mount close <id>`. Closing the
+  dashboard does not unmount. Use `mount ls` to confirm cleanup, including
+  when a Finder connection was cancelled before it mounted. During `draining`,
+  keep the client online and allow pending writes to finish. For `recovery`,
+  preserve the local cache and reopen the exact same WebDAV mount with `--rw`
+  after restoring connectivity. If a mount is busy or ownership is uncertain,
+  inspect the original volume and session; do not force unmount, delete the
+  cache or start a second writer. Sessions live under the lazylongarm state
+  directory in `mounts/`. Listing and closing do not require a live hub.
+
 ## Companions
 
 lazylongarm knows the fleet's machines, so it can set up the tools you use next
