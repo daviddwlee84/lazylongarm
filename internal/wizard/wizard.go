@@ -47,9 +47,14 @@ type Spec struct {
 	Title, Description, SubmitLabel string
 	Fields                          []Field
 	Back                            bool
+	// Validate runs before leaving the form and identifies the field to correct.
+	Validate    func(map[string]string) (key, message string)
+	BrowseField string // optional Ctrl+B action, returns a draft without submitting
+	FieldError  string // initial error on the first field after returning from Browse
 }
 
 var ErrCanceled = errors.New("wizard canceled")
+var ErrBrowse = errors.New("wizard browse")
 var ErrBack = errors.New("wizard back")
 
 type colorKey struct{}
@@ -105,6 +110,9 @@ func EditDraft(ctx context.Context, spec Spec, in io.Reader, out io.Writer) (map
 		return nil, err
 	}
 	form := result.(*form)
+	if form.browse {
+		return form.values(), ErrBrowse
+	}
 	if form.back {
 		return form.values(), ErrBack
 	}
@@ -197,7 +205,9 @@ type form struct {
 	index         int // a field, or len(Fields) for the submit button
 	width, height int
 	err           string
+	errIndex      int
 	submitted     bool
+	browse        bool
 	back          bool
 	searching     bool
 	search        textinput.Model
@@ -207,7 +217,7 @@ type form struct {
 func newForm(spec Spec, color bool) *form {
 	// Own the draft, including slices, so cancellation cannot mutate a caller.
 	spec.Fields = append([]Field(nil), spec.Fields...)
-	m := &form{spec: spec, width: 80, height: 24, pressed: hitNone, th: theme.New(color, true)}
+	m := &form{spec: spec, err: spec.FieldError, width: 80, height: 24, pressed: hitNone, th: theme.New(color, true)}
 	m.search = textinput.New()
 	m.search.Prompt = "/ "
 	m.search.Placeholder = "type to filter"
@@ -303,11 +313,13 @@ func (m *form) resize() {
 func (m *form) submit() tea.Cmd {
 	m.sync()
 	if m.searching && len(m.choices()) == 0 {
+		m.errIndex = m.index
 		m.err = "No matching choices; clear the search before selecting"
 		return nil
 	}
 	for i, field := range m.spec.Fields {
 		if field.Required && strings.TrimSpace(field.Value) == "" {
+			m.errIndex = i
 			m.err = m.fieldName(i) + " is required"
 			return m.focus(i)
 		}
@@ -317,9 +329,22 @@ func (m *form) submit() tea.Cmd {
 				valid = valid || c.Value == field.Value
 			}
 			if !valid {
+				m.errIndex = i
 				m.err = "Choose a value for " + m.fieldName(i)
 				return m.focus(i)
 			}
+		}
+	}
+	if validate := m.spec.Validate; validate != nil {
+		if key, message := validate(m.values()); message != "" {
+			m.err = message
+			for i, field := range m.spec.Fields {
+				if field.Key == key {
+					m.errIndex = i
+					return m.focus(i)
+				}
+			}
+			return nil
 		}
 	}
 	m.submitted = true
@@ -426,6 +451,11 @@ func (m *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.back = m.spec.Back
 			return m, tea.Quit
+		case "ctrl+b":
+			if m.spec.BrowseField != "" && m.index < len(m.spec.Fields) && m.spec.Fields[m.index].Key == m.spec.BrowseField {
+				m.browse = true
+				return m, tea.Quit
+			}
 		case "ctrl+s":
 			return m, m.submit()
 		case "tab":
@@ -455,6 +485,7 @@ func (m *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "enter":
 				if m.searching {
 					if len(m.choices()) == 0 {
+						m.errIndex = m.index
 						m.err = "No matching choices"
 						return m, nil
 					}
@@ -506,7 +537,11 @@ func (m *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.spec.Fields[m.index].Kind == Multiline {
 			m.areas[m.index], cmd = m.areas[m.index].Update(msg)
 		} else if m.spec.Fields[m.index].Kind == Text || m.spec.Fields[m.index].Kind == Secret {
+			before := m.inputs[m.index].Value()
 			m.inputs[m.index], cmd = m.inputs[m.index].Update(msg)
+			if before != m.inputs[m.index].Value() {
+				m.err = ""
+			}
 		}
 	}
 	return m, cmd
@@ -584,7 +619,7 @@ func (m *form) fieldRows(i, labelW, maxChoices int) []row {
 			rows = append(rows, row{text: bar + t.Warn.Render("No matching choices") + t.Muted.Render(" · Esc clears the search"), hit: hitNone})
 		}
 	}
-	if m.err != "" {
+	if m.err != "" && m.errIndex == i {
 		rows = append(rows, row{text: bar + t.Err.Render("✗ "+clean(m.err)), hit: hitNone})
 	}
 	return rows

@@ -53,6 +53,7 @@ FAKE_LONGARM = r"""#!/bin/sh
 printf 'longarm %s\n' "$*" >> "$FAKE_LOG"
 F="$FIXTURES"
 case "$1 $2" in
+  "info worker-1") cat "$F/info.json";;
   "version --json") cat "$F/version.json";;
   "whoami --json") cat "$F/whoami.json";;
   "ssh-config --no-fetch")
@@ -333,6 +334,24 @@ def fleet_copy(env):
 def fleet_mount_cancel(env):
     """Fleet m opens a form without needing macOS, a live worker or rclone."""
     cfg = Path(env["XDG_CONFIG_HOME"]) / "lazylongarm/config.toml"
+    original = cfg.read_bytes()
+    cfg.write_text(CONFIG.replace('ca_fingerprint = "sha256:abcd"', ''))
+    client = Path(env["HOME"]) / ".config/longarm"
+    (client / "tls").mkdir(parents=True)
+    (client / "hub.toml").write_text('address="fakehub.example.com:7443"')
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-subj", "/CN=fixture", "-keyout", os.devnull, "-out", str(client / "tls/ca.crt")],
+                   check=True, stderr=subprocess.DEVNULL)
+    clone = Path(env["FAKE_LOG"]).parent / "bin/rclone"
+    clone.write_text("""#!/bin/sh
+[ "$1" = lsjson ] || exit 1
+case "$*" in
+ *':sftp:/data/results '*) printf '[]';;
+ *':sftp:/data '*) printf '[{"Name":"results","Path":"results","IsDir":true}]';;
+ *) exit 1;;
+esac
+""")
+    clone.chmod(0o755)
     before = cfg.read_bytes()
     # The handoff must use the dashboard selection, not the parent shell's hub.
     t = Terminal(["--hub", "fakehub"], dict(env, LAZYLONGARM_HUB="wrong-hub"), rows=44)
@@ -341,13 +360,53 @@ def fleet_mount_cancel(env):
     t.wait("Mount in Finder")
     t.wait("Hub fakehub · worker worker-1")
     t.wait("Remote path")
+    t.send("/data")
+    t.send("\x02")  # Ctrl+B
+    t.wait("Browse · /data")
+    t.send("\x1b[B")
+    t.send("\x13")
+    t.wait("Browse · /data/results")
+    t.send("\x13")
+    t.wait("Remote path")
+    t.send("\t\t")
+    t.send(" ")
+    t.send("\x13")
+    t.wait("NFS is read-only")
+    t.send("\x1b[Z")  # back to Backend
+    t.send("\x1b[B")
+    t.send("\t\t\t")
+    t.send("worker_1_results")
+    t.send("\x13")
+    t.wait("Review · Mount in Finder")
+    t.wait("read & write")
+    t.wait("worker_1_results")
+    t.send("\x1b")
+    t.wait("Remote path")
+    t.wait("/data/results")
     t.send("\x1b")
     t.wait("Finder mounts for worker-1: canceled")
     t.send("q")
     assert t.exit_code() == 0
     assert cfg.read_bytes() == before
     assert not any((Path(env["XDG_STATE_HOME"]) / "lazylongarm/mounts").rglob("*.json"))
-    print("Fleet Finder mounts (open form, cancel without mounting): ok")
+    # With a saved profile but no live mount, Fleet still offers the picker.
+    cfg.write_text(cfg.read_text() + '\n[[mounts]]\nname="worker_1_results"\nhub="fakehub"\n'
+                   'worker="worker-1"\nremote="/data/results"\nbackend="webdav"\nidentity="unrelated"\n')
+    t = Terminal(["mount", "open", "worker-1", "--interactive"], env, rows=44)
+    t.wait("Saved: worker_1_results")
+    t.wait("read-only")
+    t.send("\r")  # the first choice still opens a new directory
+    t.wait("Remote path")
+    t.send("/data")
+    t.send("\t\t\t\t")
+    t.send("worker_1_results")
+    t.send("\x13")
+    t.wait("already exists")
+    t.send("\x1b")
+    assert t.exit_code() == 130
+    cfg.write_bytes(original)
+    assert not (client / "known_hosts").exists()
+    print("Fleet Finder mounts (browse, validation, review, back, cancel): ok")
 
 
 def fleet_ssh_alias(env, root):

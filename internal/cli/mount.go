@@ -134,12 +134,12 @@ func (m mountCLI) openCommand() *cobra.Command {
 			return err
 		}}
 	flags := c.Flags()
-	flags.StringVar(&f.remote, "path", "", "absolute directory on the worker")
+	flags.StringVar(&f.remote, "path", "", "absolute directory on the worker (Ctrl+B to browse in the form)")
 	flags.StringVar(&f.backend, "backend", "nfs", "nfs (local, unauthenticated, read-only) or webdav (Finder Connect to Server)")
 	flags.BoolVar(&f.rw, "rw", false, "allow remote writes and deletes through WebDAV for this session only")
 	flags.BoolVar(&f.noOpen, "no-open", false, "start the session without launching Finder")
 	flags.BoolVar(&f.interactive, "interactive", false, "open the mount form and manage existing sessions for this worker")
-	flags.StringVar(&f.save, "save", "", "save a new named profile after opening (never saves write access)")
+	flags.StringVar(&f.save, "save", "", "save profile (lowercase letters, digits, - or _; never saves write access)")
 	flags.StringVar(&f.profile, "profile", "", "open a named profile of the selected hub")
 	bindMountReview(c, &f.applyOptions)
 	_ = c.RegisterFlagCompletionFunc("profile", m.completeMountProfiles)
@@ -161,11 +161,8 @@ func mountReview(s mount.Spec, title string) *plan.Plan {
 }
 
 func (m mountCLI) start(cmd *cobra.Command, f mountFlags, bound string) error {
-	if f.rw && f.backend != "webdav" {
-		return usage("--rw requires --backend webdav; NFS is read-only")
-	}
-	if f.backend != "webdav" && f.backend != "nfs" {
-		return usage("--backend must be nfs or webdav")
+	if _, msg := m.validate(f); msg != "" {
+		return usage("%s", msg)
 	}
 	stopWait := m.waiting(cmd, "Checking the SSH route")
 	s, err := m.prepare(m.cfg, f.worker, f.remote, f.backend, f.rw)
@@ -174,10 +171,10 @@ func (m mountCLI) start(cmd *cobra.Command, f mountFlags, bound string) error {
 		return err
 	}
 	if bound != "" && s.Identity != bound {
-		return fmt.Errorf("mount profile %q belongs to a different client; verify your hub and SSH alias", f.profile)
+		return fmt.Errorf("mount profile %q belongs to a different client; verify your hub and worker", f.profile)
 	}
 	p := mountReview(s, "Mount in Finder")
-	p.Summary = append(p.Summary, [2]string{"SSH alias", s.Alias})
+	p.Summary = append(p.Summary, [2]string{"route", "Longarm SFTP (no SSH config required)"})
 	if s.Backend == "nfs" {
 		p.Warnings = append(p.Warnings, "Loopback NFS has no login. Other users on this Mac may read the directory.")
 	}
@@ -185,7 +182,11 @@ func (m mountCLI) start(cmd *cobra.Command, f mountFlags, bound string) error {
 		p.Warnings = append(p.Warnings, "Finder can write metadata and modify or delete remote files. Allow cached changes to finish uploading before disconnecting.")
 	}
 	if !f.noOpen {
-		p.Summary = append(p.Summary, [2]string{"Finder", "open after startup"})
+		action := "open after startup"
+		if s.Backend == "webdav" {
+			action = "activate Finder; connect with ⌘K as finder (temporary password)"
+		}
+		p.Summary = append(p.Summary, [2]string{"Finder", action})
 	}
 	profile := config.Mount{Name: f.save, Hub: s.Hub, Worker: s.Worker, Path: s.Path, Backend: s.Backend, Identity: s.Identity}
 	if f.save != "" {
@@ -195,6 +196,9 @@ func (m mountCLI) start(cmd *cobra.Command, f mountFlags, bound string) error {
 			return usage("%v", err)
 		}
 		p.Summary = append(p.Summary, [2]string{"save profile", f.save})
+		if strings.Contains(f.save, "_") {
+			p.Warnings = append(p.Warnings, "Older clients before v0.11.2 cannot load profile names containing underscores.")
+		}
 	}
 	if f.dryRun {
 		return m.printPlan(cmd, p)

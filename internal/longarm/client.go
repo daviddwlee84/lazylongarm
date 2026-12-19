@@ -208,6 +208,21 @@ func (c *Client) json(ctx context.Context, v any, args ...string) error {
 	return nil
 }
 
+// WorkerHostKey requests the worker's public SSH key over Longarm's mTLS channel.
+func (c *Client) WorkerHostKey(ctx context.Context, worker string) (string, error) {
+	var info struct {
+		Name string `json:"name"`
+		Key  string `json:"sshHostKey"`
+	}
+	if err := c.json(ctx, &info, "info", worker, "--json"); err != nil {
+		return "", fmt.Errorf("cannot get worker identity; check Longarm connectivity and info --json support")
+	}
+	if info.Name != worker || info.Key == "" {
+		return "", fmt.Errorf("Longarm did not confirm the requested worker and its SSH host key")
+	}
+	return info.Key, nil
+}
+
 // Version returns `longarm version --json` (cached per client).
 func (c *Client) Version(ctx context.Context) (VersionInfo, error) {
 	var v VersionInfo

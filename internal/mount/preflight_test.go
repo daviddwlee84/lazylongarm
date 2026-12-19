@@ -69,7 +69,7 @@ printf '%s\n' "$ROUTE"
 	if err := Recheck(first); err != nil {
 		t.Fatal(err)
 	}
-	args := SFTPArgs(first)
+	args := SFTPArgs(first, filepath.Join(root, "known_hosts"))
 	if args[0] != ":sftp:"+remote || args[1] != "--sftp-ssh" || !slices.Contains(args, "--sftp-skip-links") || !slices.Contains(args, "--sftp-disable-hashcheck") {
 		t.Fatal(args)
 	}
@@ -81,10 +81,7 @@ printf '%s\n' "$ROUTE"
 	}
 	c.ActiveHub = "second"
 	setRoute("longarm-second-build", first.ConfigDir)
-	if _, err := Prepare(&c, "build", remote, "nfs", false); err == nil {
-		t.Fatal("wrong client directory accepted")
-	}
-	setRoute("longarm-second-build", c.Hubs[1].ConfigDir)
+	// An unrelated user alias pointing at the first hub is ignored.
 	second, err := Prepare(&c, "build", remote, "nfs", false)
 	if err != nil || second.Identity == first.Identity || second.Alias == first.Alias {
 		t.Fatalf("second hub: %+v %v", second, err)
@@ -100,8 +97,8 @@ printf '%s\n' "$ROUTE"
 		t.Fatal(err)
 	}
 	t.Setenv("ROUTE", strings.Replace(os.Getenv("ROUTE"), "true", "no", 1))
-	if _, err := Prepare(&c, "build", remote, "nfs", false); err == nil {
-		t.Fatal("weak host key policy accepted")
+	if _, err := Prepare(&c, "build", remote, "nfs", false); err != nil {
+		t.Fatal("user SSH policy should be irrelevant", err)
 	}
 }
 

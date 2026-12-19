@@ -125,7 +125,7 @@ func (m *manager) cleanup() {
 		m.control.Close()
 	}
 	if m.Runtime != "" {
-		for _, n := range []string{"rc", "dav"} {
+		for _, n := range []string{"rc", "dav", "known_hosts"} {
 			os.Remove(filepath.Join(m.Runtime, n))
 		}
 		os.Remove(m.Runtime)
@@ -402,10 +402,14 @@ func (m *manager) launch(ctx context.Context) error {
 	if err := m.reserve(); err != nil {
 		return err
 	}
-	remote := SFTPArgs(m.Spec)
+	hosts, err := sessionHosts(ctx, m.Spec, m.Runtime)
+	if err != nil {
+		return err
+	}
+	remote := SFTPArgs(m.Spec, hosts)
 	probe := m.command(ctx, append([]string{"lsf", "--max-depth", "1", "--retries", "1"}, remote...)...)
-	if err := probe.Run(); err != nil {
-		return fmt.Errorf("SFTP directory unavailable; check worker, path and permissions: %w", err)
+	if err := runSFTP(ctx, probe); err != nil {
+		return err
 	}
 	return m.start(ctx, remote)
 }
