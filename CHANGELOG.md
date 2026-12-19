@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.11.2 — Unreleased
+
+- Finder mounts no longer require an SSH alias. Use Fleet `m` to reopen saved
+  profiles or `Ctrl+B` to browse directories from an explicit starting path.
+- Keep validation errors on the field and allow underscores in mount profile
+  names (older clients cannot load profiles using the new separator).
+- Activate Finder for WebDAV without opening the URL in a browser. Show how
+  to connect via `⌘K` as `finder` and distinguish waiting from mounted.
+
 ## v0.11.1 — 2026-12-18
 
 - Show a spinner, elapsed seconds and the current phase during upgrade

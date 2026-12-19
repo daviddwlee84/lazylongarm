@@ -154,3 +154,11 @@ func TestFinderCompletions(t *testing.T) {
 		t.Fatalf("%v %q", values, d)
 	}
 }
+
+func TestSavedMountChoices(t *testing.T) {
+	profiles := []config.Mount{{Hub: "first", Worker: "build", Name: "build_data"}, {Hub: "second", Worker: "build", Name: "other"}, {Hub: "first", Worker: "docs", Name: "docs"}}
+	choices := mountChoices(profiles, "first", "build")
+	if len(choices) != 2 || choices[0].Value != "new" || choices[1].Value != "profile:build_data" {
+		t.Fatal(choices)
+	}
+}

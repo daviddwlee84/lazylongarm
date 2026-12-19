@@ -336,3 +336,25 @@ func TestEverySizeRendersWithinBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestDraftValidationFocus(t *testing.T) {
+	spec := Spec{Fields: []Field{{Key: "remote", Value: "/data"}, {Key: "save", Value: "bad"}}, BrowseField: "remote", Validate: func(values map[string]string) (string, string) {
+		if values["save"] == "bad" {
+			return "save", "duplicate name"
+		}
+		return "", ""
+	}}
+	m := newTestForm(spec, false, 80, 24)
+	m.Update(key("ctrl+s"))
+	if m.submitted || m.index != 1 || !strings.Contains(viewOf(m.View()), "duplicate name") {
+		t.Fatal(viewOf(m.View()))
+	}
+	m.Update(key("x"))
+	if m.err != "" || m.values()["remote"] != "/data" {
+		t.Fatal("lost draft or stale error")
+	}
+	m.Update(key("ctrl+s"))
+	if !m.submitted {
+		t.Fatal("corrected draft did not submit")
+	}
+}

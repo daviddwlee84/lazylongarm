@@ -59,9 +59,11 @@ in their terminal, or use `--service user`), `step-failed`, `step-unknown`
 
 - `mount doctor --json` checks local requirements. `mount ls --json` lists
   sessions. `mount open <worker> --path <absolute-directory> --dry-run --json`
-  previews a read-only mount. Fleet `m` opens the form and `S` sets up SSH.
+  previews a read-only mount. Fleet `m` opens saved profiles and the form.
+  `Ctrl+B` browses from an explicit directory. No Fleet `S` is needed: the
+  isolated SSH route uses the client's pin or a temporary key via Longarm mTLS.
 - NFS is read-only but visible to local users. Use `--backend webdav` for an
-  authenticated loopback URL (Finder `⌘K`). `mount login <id>` belongs in the
+  authenticated loopback URL (Finder `⌘K`, user `finder`, not a browser). `mount login <id>` belongs in the
   user’s private terminal, never a transcript. Do not collect the password.
 - Only pass `--rw` for explicitly requested WebDAV edits. Profiles never
   imply write approval. `mount close <id>` or Finder Eject ends a session;

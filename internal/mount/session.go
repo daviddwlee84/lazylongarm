@@ -162,12 +162,38 @@ func Reveal(ctx context.Context, id string) error {
 	if s.State != "waiting" && s.State != "mounted" {
 		return fmt.Errorf("mount %s is %s: %s", id, s.State, s.Problem)
 	}
-	args := []string{s.Location}
-	if s.Spec.Backend == "webdav" {
-		args = []string{"-a", "Finder", s.Location}
+	if s.Spec.Backend == "nfs" {
+		return exec.CommandContext(ctx, "/usr/bin/open", s.Location).Run()
+	}
+	var list []volume
+	if s.State == "mounted" {
+		list, err = volumes()
+		if err != nil {
+			return err
+		}
+	}
+	args, err := finderArgs(s, list)
+	if err != nil {
+		return err
 	}
 	return exec.CommandContext(ctx, "/usr/bin/open", args...).Run()
 }
+
+// An HTTP URL can be handed off to the default browser even with -a Finder.
+func finderArgs(s Session, list []volume) ([]string, error) {
+	if s.State == "waiting" {
+		return []string{"-a", "Finder"}, nil
+	}
+	v, err := findVolume(s, volume{}, list)
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(v.path) {
+		return nil, fmt.Errorf("WebDAV volume no longer mounted; check mount ls")
+	}
+	return []string{v.path}, nil
+}
+
 func List() ([]Session, error) {
 	root, err := rootDir()
 	if err != nil {

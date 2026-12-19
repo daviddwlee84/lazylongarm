@@ -29,7 +29,7 @@ func TestMountProfiles(t *testing.T) {
 	if err := stale.Update(func(c *Config) error { return c.AddMount(b) }); err == nil {
 		t.Fatal("concurrent name collision accepted")
 	}
-	b.Name = "team-reports"
+	b.Name = "team_reports"
 	if err := stale.Update(func(c *Config) error { return c.AddMount(b) }); err != nil {
 		t.Fatal(err)
 	}

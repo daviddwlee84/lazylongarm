@@ -5,13 +5,11 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/daviddwlee84/lazylongarm/internal/companion"
 	"github.com/daviddwlee84/lazylongarm/internal/config"
@@ -19,7 +17,7 @@ import (
 	"github.com/daviddwlee84/lazylongarm/internal/longarm"
 )
 
-// Prepare checks local membership and OpenSSH's effective route, not reachability.
+// Prepare checks the local client binding without invoking ssh or contacting a worker.
 func Prepare(c *config.Config, worker, remote, backend string, rw bool) (Spec, error) {
 	h, ok := c.Hub("")
 	if !ok {
@@ -50,7 +48,7 @@ func Recheck(s Spec) error {
 		return err
 	}
 	if id != s.Identity {
-		return fmt.Errorf("mount client identity changed; review the hub and SSH alias again")
+		return fmt.Errorf("mount client identity changed; review the hub and worker again")
 	}
 	return nil
 }
@@ -63,7 +61,7 @@ func checkSpec(s Spec) error {
 		(companion.ValidWorkerName(s.Hub) != nil || s.Alias != companion.ScopedAlias(s.Hub, s.Worker))) {
 		return fmt.Errorf("invalid hub or worker alias for mount")
 	}
-	if !path.IsAbs(s.Path) || path.Clean(s.Path) != s.Path || !utf8.ValidString(s.Path) || strings.IndexFunc(s.Path, unicode.IsControl) >= 0 || strings.Contains(s.Path, `\`) {
+	if !config.ValidMountPath(s.Path) {
 		return fmt.Errorf("use an absolute POSIX directory without dot segments, backslashes or trailing separators")
 	}
 	switch s.Backend {
@@ -98,11 +96,6 @@ func mountIdentity(s Spec, expected *config.Hub) (string, error) {
 			return "", err
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := companion.System().MountRoute(ctx, s.Alias, s.Worker, s.ConfigDir, bin); err != nil {
-		return "", err
-	}
 	parts := []string{s.Hub, member.Address, member.CAFingerprint, s.ConfigDir, s.Worker, s.Alias, bin}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(parts, "\x00")))), nil
 }
@@ -126,17 +119,17 @@ func proxyBinary(dir string) (string, error) {
 // lookup on each reconnect. ProxyCommand is the only shell-interpreted option;
 // the remote directory is always a separate rclone argument. Skip-links hides
 // symlinks from listings, not a replacement for server-side access controls.
-func SFTPArgs(s Spec) []string {
+func SFTPArgs(s Spec, hosts string) []string {
 	bin, err := proxyBinary(s.ConfigDir)
-	if err != nil || checkSpec(s) != nil {
+	if err != nil || checkSpec(s) != nil || !filepath.IsAbs(hosts) || strings.ContainsAny(hosts, `"'\%$`) || strings.IndexFunc(hosts, unicode.IsControl) >= 0 {
 		// Fail closed even if the binary vanished after Recheck.
 		return []string{":sftp:/", "--sftp-ssh", "/usr/bin/false"}
 	}
 	cmd := strings.Join([]string{
 		"ssh -F /dev/null -oBatchMode=yes -oConnectTimeout=10 -oClearAllForwardings=yes",
-		"-oIdentityAgent=none -oIdentityFile=none -oStrictHostKeyChecking=yes -oUpdateHostKeys=no",
+		"-oIdentityAgent=none -oIdentityFile=none -oStrictHostKeyChecking=yes -oUpdateHostKeys=no -oGlobalKnownHostsFile=/dev/null",
 		"-oHostKeyAlias=" + companion.LongarmAlias(s.Worker),
-		`"-oUserKnownHostsFile='` + filepath.Join(s.ConfigDir, "known_hosts") + `'"`,
+		`"-oUserKnownHostsFile='` + hosts + `'"`,
 		`"-oProxyCommand='` + bin + `' --config-dir '` + s.ConfigDir + `' proxy ` + s.Worker + `"`,
 		"-l longarm " + s.Alias,
 	}, " ")
@@ -149,7 +142,7 @@ func Doctor() map[string]string {
 	if runtime.GOOS != "darwin" {
 		status["platform"] += " (Finder mounts require macOS)"
 	}
-	for _, tool := range []string{"ssh", "rclone", "mount_nfs", "mount_webdav", "open", "umount"} {
+	for _, tool := range []string{"ssh", "ssh-keygen", "rclone", "mount_nfs", "mount_webdav", "open", "umount"} {
 		p, err := exec.LookPath(tool)
 		if err != nil {
 			status[tool] = "missing; check installation and PATH"

@@ -501,11 +501,22 @@ another forward or program). `--json` is available for `ls`, `start` (with
 
 ## Finder mounts (macOS)
 
-Select a worker in Fleet and press `m` to browse a directory. Press `S` first
-if that worker has no verified SSH alias. Choose an absolute remote directory
-and review the hub, worker, access and Finder action. `M` still toggles mouse
-support. Mounts use local rclone and the worker's built-in SFTP server through
-Longarm; no SMB service, FUSE extension or remote installation is required.
+Select a worker in Fleet and press `m`. Choose a saved profile for this hub
+and worker, manage an existing session or start a new mount. Type an absolute
+path, or type a starting directory such as `/data` and press `Ctrl+B` on
+**Remote path**. Pick a subdirectory (`/` filters the list), go back up as
+far as the starting directory, or select the current directory. `Esc` returns
+to the form. Browsing contacts the worker but does not mount or save anything.
+Press `Ctrl+S` to review; fix any highlighted field without losing the draft.
+`M` still toggles mouse support.
+
+No Fleet `S` setup is required. The mount uses local rclone and OpenSSH with
+an explicit Longarm proxy, not your SSH aliases. It uses the selected client's
+pinned worker key. If no pin exists, it obtains the worker key via Longarm
+mTLS for this operation only. It never changes SSH config or permanent trust.
+Ambiguous or marked entries in Longarm's `known_hosts` block setup; verify
+those entries rather than disabling host key checking. No SMB service, FUSE
+extension or remote installation is required.
 
 ```sh
 lazylongarm mount doctor
@@ -520,8 +531,9 @@ lazylongarm mount open --profile results
   and listens on loopback, but NFS has no separate login. Other users of the
   same Mac may be able to read the files. Use WebDAV on a shared machine.
 - **WebDAV:** `lazylongarm mount open worker-1 --path /data --backend webdav`.
-  Use the Finder login prompt, or press `⌘K` in Finder and paste the displayed
-  loopback URL. Choose Registered User. Reveal the temporary login only in a
+  Finder is activated without passing a URL to a browser. Press `⌘K` **in Finder**
+  and paste the displayed loopback URL. Choose Registered User `finder`, not
+  your Mac or SSH account. Reveal the temporary password only in a
   private terminal (`lazylongarm mount login <id>`); do not save it in Keychain.
   `--no-open` starts the service without opening Finder. `waiting` means the
   URL is available, not that Finder mounted it. The URL and login are temporary.
@@ -530,7 +542,9 @@ lazylongarm mount open --profile results
   sensitive data. `--hub` pins the client; switching dashboards never moves a
   running mount. `--save` stores a named `[[mounts]]` profile bound to that
   hub and client, not credentials, auto-start or write permission. Use a new
-  name if the original profile already exists.
+  name if the original profile already exists. Use lowercase letters and digits
+  separated by single dashes or underscores. Clients older than v0.11.2 cannot
+  load configurations with underscores in mount profile names.
 - To edit, close the read-only session first. Explicitly pass `--rw` with
   WebDAV each time. Finder can create metadata files; edits, renames and
   deletions affect the worker. The private VFS cache can retain local copies.
