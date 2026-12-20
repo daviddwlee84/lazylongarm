@@ -70,6 +70,7 @@ type Dependencies struct {
 type options struct {
 	configPath      string
 	hubID           string
+	profile         string
 	json            bool
 	color           string
 	deps            Dependencies
@@ -87,7 +88,26 @@ func Execute(ctx context.Context, args []string, in io.Reader, out, errOut io.Wr
 func execute(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer, deps Dependencies) int {
 	root, o := New(deps)
 	o.in, o.out, o.err = in, out, errOut
-	root.SetArgs(append([]string{}, args...))
+	// Preserve mount open --profile, which names a mount. A profile
+	// before the command always selects the Longarm client.
+	args = append([]string{}, args...)
+outer:
+	for i := 0; i < len(args); i++ {
+		k, _, eq := strings.Cut(args[i], "=")
+		switch k {
+		case "--profile":
+			args[i] = "--client-profile" + args[i][len(k):]
+			fallthrough
+		case "--hub", "--config", "--color", "--client-profile":
+			if !eq {
+				i++
+			}
+		case "--json":
+		default:
+			break outer
+		}
+	}
+	root.SetArgs(args)
 	root.SetIn(in)
 	root.SetOut(out)
 	root.SetErr(errOut)
@@ -191,27 +211,27 @@ operating guide with --skill.`,
 	// Forms follow --color (and NO_COLOR in auto). No subcommand defines its
 	// own persistent pre-run, so this one runs for every command.
 	root.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
-		// Existing leaf --hub flags shadow the persistent flag in Cobra.
-		if f := cmd.Flags().Lookup("hub"); f != nil && f.Changed {
-			o.hubID = f.Value.String()
-			if o.hubID == "" {
-				return usage("--hub needs a hub id")
-			}
-		} else {
-			o.hubID = os.Getenv("LAZYLONGARM_HUB")
+		hub, profile, err := selection(cmd)
+		if err != nil {
+			return err
 		}
+		o.hubID, o.profile = hub, profile
 		cmd.SetContext(wizard.WithColor(cmd.Context(), o.colorEnabled(cmd.OutOrStdout())))
 		return nil
 	}
 	root.SetVersionTemplate("lazylongarm {{.Version}}\n")
 	pf := root.PersistentFlags()
+	for _, flag := range []string{"profile", "client-profile"} {
+		pf.String(flag, "", "client profile for this invocation (env LAZYLONGARM_PROFILE)")
+		_ = root.RegisterFlagCompletionFunc(flag, o.completeProfile)
+	}
 	pf.StringVar(&o.hubID, "hub", "", "client hub for this command or dashboard (env LAZYLONGARM_HUB, then default_hub)")
 	_ = root.RegisterFlagCompletionFunc("hub", o.completeHubID)
 	pf.StringVar(&o.configPath, "config", "", "config file (env LAZYLONGARM_CONFIG; default $XDG_CONFIG_HOME/lazylongarm/config.toml)")
 	pf.BoolVar(&o.json, "json", false, "machine-readable output (never prompts)")
 	pf.StringVar(&o.color, "color", "auto", "auto | always | never (NO_COLOR is honored in auto)")
 	root.Flags().Bool("skill", false, "print the bundled agent operating guide")
-	root.AddCommand(hubCommand(o), workerCommand(o), jobCommand(o), forwardCommand(o), mountCommand(o), daemonCommand(o), peerCommand(o), userCommand(o), statusCommand(o), settingsCommand(o), companionCommand(o), skillCommand(o), versionCommand(o), upgradeCommand(o))
+	root.AddCommand(profileCommand(o), hubCommand(o), workerCommand(o), jobCommand(o), forwardCommand(o), mountCommand(o), daemonCommand(o), peerCommand(o), userCommand(o), statusCommand(o), settingsCommand(o), companionCommand(o), skillCommand(o), versionCommand(o), upgradeCommand(o))
 	o.wireCompletion(root)
 	return root, o
 }
@@ -242,6 +262,12 @@ func (o *options) loadConfig() error {
 	cfg, err := config.Load(path, explicit)
 	if err != nil {
 		return err
+	}
+	if o.profile != "" {
+		o.hubID = cfg.ProfileID(o.profile)
+		if o.hubID == "" {
+			return usage("unknown client profile %q; see lazylongarm profile ls", o.profile)
+		}
 	}
 	o.cfg = cfg
 	warnUnknownKeys(o.err, cfg)

@@ -141,6 +141,26 @@ every worker you can use; the review warns, louder for root-equivalent
 accounts (`docker`/`lxd`/`libvirt`/`disk` group, passwordless sudo). Take it
 back with `longarm admin revoke <worker>-client`.
 
+## Client profiles
+
+Use multiple accounts on one hub or switch between hubs. Sign in with
+Longarm in a separate directory per client, then register those logins once.
+
+```sh
+lazylongarm profile discover
+lazylongarm profile add personal --longarm-config-dir ~/.config/longarm
+lazylongarm profile add work --longarm-config-dir ~/.config/longarm-work
+lazylongarm profile ls
+lazylongarm --profile work worker ls
+lazylongarm --profile work
+```
+
+Press **H** in the dashboard. Use **i** to pick a local login or **a** to
+enter a directory. Press **Enter** to switch just this dashboard. Reopen
+**H** and press **D** to save the current default, or run
+`lazylongarm profile use work`. Each dashboard keeps its own selection.
+The header shows the profile, account, role and hub address.
+
 ## Commands
 
 | Command | Purpose |

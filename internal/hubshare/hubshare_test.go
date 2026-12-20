@@ -158,3 +158,24 @@ func TestDeriveHub(t *testing.T) {
 		t.Fatal("unjoined")
 	}
 }
+
+func TestMergeLocalClientProfiles(t *testing.T) {
+	a := config.Hub{ID: "home", Address: "hub.example.com:7443", Mode: "public", CAFingerprint: "abc", ConfigDir: "/local", Profile: &config.ClientProfile{Name: "personal", User: "alice", Role: "admin", PublicKey: "local-key"}}
+	b := a
+	b.ID, b.ConfigDir, b.Profile = "team", "/other", nil
+	cfg := &config.Config{Hubs: []config.Hub{a, b}}
+	p := NewPayload(a, nil, "")
+	if p.Hub.Profile != nil || p.Hub.ConfigDir != "" {
+		t.Fatal("local profile leaked")
+	}
+	p.Hub.ID = "ambiguous"
+	if _, err := Merge(cfg, p); err == nil {
+		t.Fatal("ambiguous import accepted")
+	}
+	p.Hub.ID = b.ID
+	p.Hub.Profile = a.Profile
+	res, err := Merge(cfg, p)
+	if err != nil || res.HubID != b.ID || cfg.Hubs[1].Profile != nil || cfg.Hubs[0].Profile != a.Profile {
+		t.Fatalf("wrong local profile: %v %v", res, err)
+	}
+}

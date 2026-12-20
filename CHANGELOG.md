@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.13.0 — 2026-12-21
+
+- Register multiple client logins on the same hub or across hubs with
+  `profile discover`, `profile import` and `profile add`.
+- Press `H` to switch accounts in the dashboard. Check the current account
+  and role in the header. Use `D` in the picker to save a default.
+- Use `--profile NAME` for one invocation or `LAZYLONGARM_PROFILE` for a shell.
+  Registered profiles check the hub address, CA and client public key.
+
 ## v0.12.1 — 2026-12-20
 
 - Use `user pair USER --role both` or press `p` in Users for device pairing

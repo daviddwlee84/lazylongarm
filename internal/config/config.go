@@ -46,18 +46,44 @@ type Config struct {
 	unknown []unknownKey // keys this build does not know; kept on write
 }
 
+// ClientProfile is local metadata captured at registration. The hub ID
+// remains the stable scope for existing targets, forwards and mounts.
+type ClientProfile struct {
+	Name      string `toml:"name"`
+	User      string `toml:"user"`
+	Role      string `toml:"role"`
+	PublicKey string `toml:"public_key_sha256"`
+}
+
+func (h Hub) ProfileName() string {
+	if h.Profile != nil {
+		return h.Profile.Name
+	}
+	return h.ID
+}
+
+func (c *Config) ProfileID(name string) string {
+	for _, h := range c.Hubs {
+		if h.ProfileName() == name {
+			return h.ID
+		}
+	}
+	return ""
+}
+
 // Hub is a longarm-hub this machine is (or will be) enrolled with.
 type Hub struct {
-	ID            string `toml:"id"`
-	Name          string `toml:"name,omitempty"`
-	Mode          string `toml:"mode"`
-	Address       string `toml:"address"`                  // host:port nodes dial (public_addr)
-	CAFingerprint string `toml:"ca_fingerprint,omitempty"` // sha256:... from longarm-hub
-	SSHHost       string `toml:"ssh_host,omitempty"`       // SSH alias of the hub machine (when we operate it)
-	Panel         string `toml:"panel,omitempty"`          // panel listen address on the hub host, e.g. 127.0.0.1:7480
-	ConfigDir     string `toml:"config_dir,omitempty"`     // LONGARM_CONFIG_DIR for this hub; empty = Longarm default (~/.config/longarm)
-	Version       string `toml:"version,omitempty"`        // Longarm release used for workers we install
-	Cloud         *Cloud `toml:"cloud,omitempty"`
+	Profile       *ClientProfile `toml:"profile,omitempty" json:"-"`
+	ID            string         `toml:"id"`
+	Name          string         `toml:"name,omitempty"`
+	Mode          string         `toml:"mode"`
+	Address       string         `toml:"address"`                  // host:port nodes dial (public_addr)
+	CAFingerprint string         `toml:"ca_fingerprint,omitempty"` // sha256:... from longarm-hub
+	SSHHost       string         `toml:"ssh_host,omitempty"`       // SSH alias of the hub machine (when we operate it)
+	Panel         string         `toml:"panel,omitempty"`          // panel listen address on the hub host, e.g. 127.0.0.1:7480
+	ConfigDir     string         `toml:"config_dir,omitempty"`     // LONGARM_CONFIG_DIR for this hub; empty = Longarm default (~/.config/longarm)
+	Version       string         `toml:"version,omitempty"`        // Longarm release used for workers we install
+	Cloud         *Cloud         `toml:"cloud,omitempty"`
 	// PanelAccess records how the web panel is reachable beyond the SSH
 	// tunnel (`hub panel-access`); nil means loopback only.
 	PanelAccess *PanelAccess `toml:"panel_access,omitempty"`
@@ -311,6 +337,17 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("hub %s: unknown panel access mode %q", h.ID, pa.Mode)
 			}
 		}
+	}
+	names := map[string]bool{}
+	for _, h := range c.Hubs {
+		name := h.ProfileName()
+		if h.Profile != nil && (h.ConfigDir == "" || h.Profile.PublicKey == "" || name == "" || Slug(name) != name) {
+			return fmt.Errorf("hub %s: invalid client profile %q", h.ID, name)
+		}
+		if names[name] || (hubs[name] && h.ID != name) {
+			return fmt.Errorf("client profile %q conflicts with another hub or profile", name)
+		}
+		names[name] = true
 	}
 	if c.DefaultHub != "" && !hubs[c.DefaultHub] {
 		return fmt.Errorf("default_hub %q is not a configured hub", c.DefaultHub)

@@ -18,6 +18,7 @@ plan.
 |---|---|
 | What is configured, is this machine enrolled | `lazylongarm status --json` (add `--doctor`) |
 | Hub health (service, healthz, ports, NSG, enrollment) | `lazylongarm hub status --json` |
+| Find local clients and list registered accounts offline | `lazylongarm profile discover --json`, `lazylongarm profile ls --json` |
 | Check client directories, current and default hub (local only) | `lazylongarm hub list --json` |
 | Preview saving a different default | `lazylongarm hub use <id> --dry-run --json` |
 | Check SSH alias resolution without rewriting aliases | `lazylongarm companion ssh-config <worker> --check --json` |
@@ -69,10 +70,13 @@ in their terminal, or use `--service user`), `step-failed`, `step-unknown`
 
 ## Behaviour to rely on
 
-- Use `--hub <id>` for a single command. It overrides `LAZYLONGARM_HUB` and
-  `default_hub`. Only save a new default with explicit approval. Register a
-  second already joined client with `hub import --id <id> --longarm-config-dir
-  <dir>` using a distinct directory. Switching clients never reassigns a worker.
+- Use `--profile <name>` before the command, or `--hub <id>` for a single
+  invocation. Explicit flags override `LAZYLONGARM_PROFILE`, then
+  `LAZYLONGARM_HUB`, then `default_hub`. Only save a new default with
+  explicit approval. Register a signed-in client with
+  `profile add <name> --longarm-config-dir <dir>`. Use a distinct directory
+  for each login, including accounts on the same hub. Switching clients
+  never reassigns a worker.
 - Multi-hub aliases are `longarm-<hub>-<worker>`; existing aliases do not
   follow a switch. `pending_manual` means put the Include before the first
   Host or Match and recheck. `--remove` affects the whole alias file and

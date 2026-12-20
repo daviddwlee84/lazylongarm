@@ -38,6 +38,7 @@ type Payload struct {
 // NewPayload copies h (and targets) without the fields that belong to one
 // machine: its Longarm config dir and when it registered the hub.
 func NewPayload(h config.Hub, targets []config.Target, from string) Payload {
+	h.Profile = nil
 	h.ConfigDir, h.CreatedAt = "", ""
 	out := make([]config.Target, 0, len(targets))
 	for _, t := range targets {
@@ -207,14 +208,25 @@ type MergeResult struct {
 // (config dir, created) are kept, and targets point at the merged hub.
 func Merge(c *config.Config, p Payload) (MergeResult, error) {
 	in := p.Hub
+	in.Profile = nil
 	in.CAFingerprint = NormalizeFingerprint(in.CAFingerprint)
 	res := MergeResult{HubID: in.ID, Hub: "added"}
 	idx := -1
 	for i, h := range c.Hubs {
 		if sameHub(h, in) {
+			if h.ID == in.ID {
+				idx = i
+				break
+			}
+			if idx != -1 {
+				idx = -2
+				continue
+			}
 			idx = i
-			break
 		}
+	}
+	if idx == -2 {
+		return res, fmt.Errorf("multiple client profiles for %s; choose a matching hub --id or use profile add", in.Address)
 	}
 	if idx < 0 {
 		for _, h := range c.Hubs {
@@ -224,6 +236,10 @@ func Merge(c *config.Config, p Payload) (MergeResult, error) {
 		}
 	} else {
 		old := c.Hubs[idx]
+		if old.Profile != nil && in.ConfigDir != "" && old.ConfigDir != in.ConfigDir {
+			return res, fmt.Errorf("different client directory for %s; use profile add", old.ID)
+		}
+		in.Profile = old.Profile
 		in.ID = old.ID // keep the local id; targets follow it
 		in.ConfigDir, in.CreatedAt = old.ConfigDir, old.CreatedAt
 		if in.CAFingerprint == "" {

@@ -281,13 +281,24 @@ func (m *Model) header() string {
 	left := badge + " " + t.Warn.Render("no hub yet — press 3, then S to set one up (I to import one)")
 	if m.hub != nil {
 		left = badge + " " + t.Muted.Render("hub ") + t.Bold.Render(m.hub.ID)
-		if len(m.cfg.Hubs) > 1 {
-			left += t.Muted.Render(" · default "+m.cfg.DefaultID()+" · ") + t.Key.Render("H") + " switch"
+		if p := m.hub.Profile; p != nil {
+			user, role := p.User, p.Role
+			if m.whoami != nil {
+				user, role = m.whoami.User, m.whoami.Role
+				if user == "" {
+					user = m.whoami.Name
+				}
+			}
+			left = badge + " " + t.Bold.Render(p.Name) + " · " + user + " (" + role + ")"
+		}
+		left += " · " + t.Key.Render("H") + " profiles"
+		if m.hub.ID != m.cfg.DefaultID() {
+			left += t.Warn.Render(" · temporary")
 		}
 		left += t.Muted.Render(" · " + m.hub.Address)
 	}
 	var right []string
-	if m.whoami != nil {
+	if m.whoami != nil && (m.hub == nil || m.hub.Profile == nil) {
 		right = append(right, t.Muted.Render(fmt.Sprintf("%s (%s)", m.whoami.Name, m.whoami.Role)))
 	}
 	if !m.mouse {
@@ -848,8 +859,8 @@ func (m *Model) helpLines() []string {
 		}
 		lines = append(lines, line)
 	}
-	if m.cfg != nil && len(m.cfg.Hubs) > 1 {
-		lines = append(lines, k("H", "switch hub for this dashboard; D saves the current hub as default"))
+	if m.hub != nil {
+		lines = append(lines, k("H", "client profiles · a add · i import · Enter switch · D save default"))
 	}
 	lines = append(lines, "", t.Accent.Render("Navigation"),
 		k("1 2 3 4 5", "switch tab (also ←/→, h/l)"),

@@ -36,9 +36,44 @@ returned afterwards. Without a terminal these become `ssh-auth-required` /
 
 ## Switching client hubs
 
-Keep one `[[hubs]]` entry per hub in the same lazylongarm config. Each client
-needs its own Longarm directory. After signing in to the second hub with
-Longarm in a separate directory, register it here (no credentials are copied):
+### Client profiles
+
+Give each login its own Longarm directory, including two accounts on the
+same hub. Verify the account on the browser approval page before approving
+a new login. Register each signed-in client locally.
+
+```sh
+lazylongarm profile discover           # offline scan of ~/.config/longarm and longarm-*
+lazylongarm profile import             # interactive picker
+lazylongarm profile add work --longarm-config-dir ~/.config/longarm-work
+lazylongarm profile ls --json          # offline, last verified user and role
+lazylongarm --profile work worker ls
+lazylongarm --profile work mount open --profile reports
+lazylongarm profile use work --dry-run
+lazylongarm profile use work
+```
+
+Use **H** then **i** to pick a directory, or **a** to enter one manually.
+Registration checks `longarm whoami` online. Review the account and role.
+For unattended registration supply a name, directory and `--yes`. Each
+profile uses a separate local `[[hubs]]` entry. Registering an existing
+directory preserves its hub ID and managed targets. A new directory starts
+without SSH or cloud settings. Credentials stay in their Longarm directories.
+Treat these as local shortcuts. Anyone with access to both directories can
+still use both accounts. Browser sessions and Worker services are independent.
+
+Select a client with `--profile NAME` before the command or `--client-profile NAME`
+anywhere flags are accepted. The flag after `mount open` named `--profile`
+selects a saved mount. Choose one explicit client selector per command.
+Explicit flags override `LAZYLONGARM_PROFILE`, then `LAZYLONGARM_HUB`, then the
+saved default. Existing hub IDs double as profile names until registered.
+Selection checks the directory, hub address, CA and registered public key.
+If a key changes, verify the login and repeat `profile add` for the same name,
+account, role and directory.
+
+### Existing hub commands
+
+Use the original hub commands for separate hubs with separate directories.
 
 ```sh
 lazylongarm hub import --id team --longarm-config-dir "$HOME/.config/longarm-team"

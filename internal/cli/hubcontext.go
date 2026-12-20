@@ -129,18 +129,33 @@ func hubUseCommand(o *options) *cobra.Command {
 		if err := o.loadConfig(); err != nil {
 			return err
 		}
-		ch, err := previewDefault(o.cfg, args[0])
+		id := args[0]
+		if cmd.Parent().Name() == "profile" {
+			id = o.cfg.ProfileID(id)
+			if id == "" {
+				return usage("unknown client profile %q", args[0])
+			}
+		}
+		ch, err := previewDefault(o.cfg, id)
 		if err != nil {
 			return err
 		}
 		change := ch.From != ch.To
 		detail := fmt.Sprintf("Default client: %s → %s (%s)\n%s", ch.From, ch.To, ch.Address, ch.Dir)
+		if cmd.Parent().Name() == "profile" {
+			from, _ := o.cfg.Hub(ch.From)
+			to, _ := o.cfg.Hub(ch.To)
+			detail = fmt.Sprintf("Default profile: %s → %s (%s)\n%s", from.ProfileName(), to.ProfileName(), ch.Address, ch.Dir)
+			if p := to.Profile; p != nil {
+				detail += "\n" + p.User + " (" + p.Role + ")"
+			}
+		}
 		if len(ch.Keep) > 0 {
 			detail += "\nKeep on " + ch.From + ": " + strings.Join(ch.Keep, ", ")
 		}
 		detail += "\nRunning jobs, workers, services and SSH aliases will not change."
 		if o.hubID != "" && o.hubID != ch.To {
-			detail += "\nTemporary --hub / LAZYLONGARM_HUB selections still take precedence."
+			detail += "\nTemporary profile or hub selections still take precedence."
 		}
 		if change && !preview {
 			if !yes {
@@ -165,11 +180,11 @@ func hubUseCommand(o *options) *cobra.Command {
 		if preview {
 			detail = "Preview: " + detail
 		} else if !change {
-			detail = "Already the default: " + ch.To
+			detail = "Already the default: " + args[0]
 		}
 		fmt.Fprintln(cmd.OutOrStdout(), detail)
 		if o.dashboardStatus != nil {
-			*o.dashboardStatus = "Default hub: " + ch.To
+			*o.dashboardStatus = "Default " + cmd.Parent().Name() + ": " + args[0]
 		}
 		return nil
 	}}

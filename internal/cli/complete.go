@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"os"
 	"slices"
 	"strings"
 
@@ -94,9 +93,8 @@ func (o *options) completeMachines(workers bool) completeFunc {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 		var pairs [][2]string
-		cfg.ActiveHub = os.Getenv("LAZYLONGARM_HUB")
-		if f := cmd.Flags().Lookup("hub"); f != nil && f.Changed {
-			cfg.ActiveHub = f.Value.String()
+		if !completionSelection(cmd, cfg) {
+			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 		for _, t := range cfg.ScopedTargets() {
 			if t.SSHHost == "" {
@@ -122,9 +120,8 @@ func (o *options) completeMachines(workers bool) completeFunc {
 func (o *options) completeMountProfiles(cmd *cobra.Command, _ []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
 	var pairs [][2]string
 	if cfg := o.completionConfig(); cfg != nil {
-		cfg.ActiveHub = os.Getenv("LAZYLONGARM_HUB")
-		if f := cmd.Flags().Lookup("hub"); f != nil && f.Changed {
-			cfg.ActiveHub = f.Value.String()
+		if !completionSelection(cmd, cfg) {
+			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
 		if h, ok := cfg.Hub(""); ok {
 			for _, m := range cfg.Mounts {
