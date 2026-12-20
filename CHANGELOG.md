@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.12.1 — 2026-12-20
+
+- Use `user pair USER --role both` or press `p` in Users for device pairing
+  instructions. Check who is signed in before approving a browser request.
+- Admins now wait for a recipient's first client before sharing a worker.
+  A direct grant can block first-device codes. Removing grants still works.
+- Non-admin scripts using `worker share --yes` must add `--recipient-ready`
+  after confirming the recipient is signed in. Regular clients cannot query
+  the hub's user directory.
+
 ## v0.12.0 — 2026-12-20
 
 - Press `5` for Users. Admins can invite a user with `a`, change sharing

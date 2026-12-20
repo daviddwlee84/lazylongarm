@@ -15,9 +15,15 @@ func TestUsersAccessAndRefresh(t *testing.T) {
 	if _, cmd := m.Update(whoamiMsg{gen: m.clientGen, w: &longarm.WhoAmI{User: "alice", Role: "admin"}}); cmd == nil {
 		t.Fatal("no user load")
 	}
-	result := usersMsg{gen: m.usersGen, list: longarm.UserList{Tenancy: true, Users: []longarm.User{{Name: "alice"}, {Name: "bob", CanShare: true}}}}
+	result := usersMsg{gen: m.usersGen, list: longarm.UserList{Tenancy: true, Users: []longarm.User{{Name: "alice", DeviceCount: 1}, {Name: "bob", CanShare: true}}}}
 	m.Update(result)
+	if !strings.Contains(m.View().Content, "Next client") {
+		t.Fatal(m.View().Content)
+	}
 	m.Update(key("down"))
+	if !strings.Contains(m.View().Content, "first join code") {
+		t.Fatal(m.View().Content)
+	}
 	if m.selected[tabUsers] != "bob" || !m.userActions()[1].enabled || !strings.Contains(m.View().Content, "bob") {
 		t.Fatal(m.View().Content)
 	}

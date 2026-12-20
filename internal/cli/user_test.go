@@ -217,7 +217,11 @@ func TestShareOnlyOwnedWorkers(t *testing.T) {
 	t.Setenv("FAKE_WHOAMI", `{"user":"alice","role":"client","can_share":true}`)
 	for _, verb := range []string{"share", "unshare"} {
 		for _, worker := range []string{"shared", "old", "missing", "own"} {
-			code, _, stderr := runWith(t, cfg, fakeTools(""), "worker", verb, worker, "--user", "bob", "--yes")
+			args := []string{"worker", verb, worker, "--user", "bob", "--yes"}
+			if verb == "share" {
+				args = append(args, "--recipient-ready")
+			}
+			code, _, stderr := runWith(t, cfg, fakeTools(""), args...)
 			called := strings.Contains(calls(t, log), "worker "+verb+" "+worker+" --user bob")
 			if (code == 0) != (worker == "own") || called != (worker == "own") {
 				t.Fatalf("%s %s: exit %d %s, calls %s", verb, worker, code, stderr, calls(t, log))
@@ -274,5 +278,72 @@ func TestSharingExplicitOff(t *testing.T) {
 	code, _, stderr := runWith(t, cfg, fakeTools(""), "user", "set", "bob", "--can-share=false", "--yes")
 	if code != 0 || !strings.Contains(calls(t, log), "admin user set bob --can-share=false") {
 		t.Fatal(code, stderr)
+	}
+}
+
+func TestPreventShareBeforeEnrollment(t *testing.T) {
+	for _, tc := range []struct {
+		name, verb   string
+		devices      int
+		admin, allow bool
+	}{
+		{"invite pending", "share", 0, true, false},
+		{"ready", "share", 1, true, true},
+		{"recover pending", "unshare", 0, true, true},
+		{"client must confirm", "share", 0, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, log := fakeHubLongarm(t)
+			if !tc.admin {
+				t.Setenv("FAKE_WHOAMI", `{"role":"client","user":"laptop","can_share":true}`)
+			}
+			t.Setenv("FAKE_WORKERS", `{"nodes":[{"name":"box","owner":"laptop","state":"approved"}]}`)
+			t.Setenv("FAKE_USERS", fmt.Sprintf(`{"users":[{"name":"bob","device_count":%d}]}`, tc.devices))
+			args := []string{"worker", tc.verb, "box", "--user", "bob", "--yes"}
+			if tc.admin && tc.verb == "share" {
+				args = append(args, "--recipient-ready")
+			}
+			code, _, stderr := runWith(t, cfg, fakeTools(""), args...)
+			called := strings.Contains(calls(t, log), "worker "+tc.verb+" box")
+			if (code == 0) != tc.allow || called != tc.allow {
+				t.Fatalf("exit %d: %s, calls %s", code, stderr, calls(t, log))
+			}
+			if !tc.allow && !strings.Contains(stderr, "first") {
+				t.Fatal(stderr)
+			}
+			if (!tc.admin || tc.verb == "unshare") && strings.Contains(calls(t, log), "admin user ls") {
+				t.Fatal("unnecessary admin lookup")
+			}
+		})
+	}
+}
+
+func TestInviteExistingClientPointsToLogin(t *testing.T) {
+	cfg, log := fakeHubLongarm(t)
+	t.Setenv("FAKE_USERS", `{"users":[{"name":"bob","device_count":1}]}`)
+	code, _, stderr := runWith(t, cfg, fakeTools(""), "user", "invite", "bob", "--yes")
+	if code == 0 || !strings.Contains(stderr, "user pair bob") || strings.Contains(calls(t, log), "admin user add") {
+		t.Fatal(stderr)
+	}
+}
+
+func TestPairRolesAndIdentity(t *testing.T) {
+	cfg, log := fakeHubLongarm(t)
+	cfg = strings.ReplaceAll(cfg, "sha256:aa", "sha256:"+strings.Repeat("a", 64))
+	t.Setenv("FAKE_USERS", `{"users":[{"name":"bob","device_count":1,"panel":true},{"name":"carol","device_count":1},{"name":"new"}]}`)
+	for role, want := range map[string]string{"both": "longarmd login hub.example.com:7443 --role both", "client": "longarm login hub.example.com:7443 --link", "worker": "longarmd login hub.example.com:7443 --role worker"} {
+		code, out, stderr := runWith(t, cfg, fakeTools(""), "user", "pair", "bob", "--role", role, "--json")
+		if code != 0 || !strings.Contains(out, want) || !strings.Contains(out, "Signed in as bob") || !strings.Contains(out, strings.Repeat("a", 64)) {
+			t.Fatal(code, out, stderr)
+		}
+	}
+	for name, want := range map[string]string{"new": "--panel", "carol": "panel-login"} {
+		code, out, stderr := runWith(t, cfg, fakeTools(""), "user", "pair", name, "--role", "both")
+		if code == 0 || !strings.Contains(stderr, want) || strings.Contains(out, "longarmd login") {
+			t.Fatal(code, out, stderr)
+		}
+	}
+	if strings.Contains(calls(t, log), "admin user set") || strings.Contains(calls(t, log), "admin user code") {
+		t.Fatal(calls(t, log))
 	}
 }
