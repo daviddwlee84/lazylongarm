@@ -296,7 +296,8 @@ def ctrl_c_in_handoff(env, root):
         t.send("\x13")  # Ctrl+S: probe the first suggested host
         t.wait("Probing")
         t.send("\x03")  # SIGINT while the probe runs (cooked mode)
-        t.wait("hub fakehub", timeout=10)
+        # The old dashboard header can be visible before terminal input resumes.
+        t.wait("Hub setup: canceled", timeout=10)
         assert t.proc.poll() is None, "Ctrl+C in a handoff killed the dashboard\n" + t.text()
         t.send("q")
         assert t.exit_code() == 0
@@ -434,6 +435,11 @@ def users_dashboard(env, log):
     t.wait("worker-1")
     t.send("5")
     t.wait("Can share allows")
+    t.wait("edit sharing")
+    t.send("p")
+    t.wait("Did not complete")
+    assert "no user panel login" in t.text(), t.text()
+    t.send("\r")
     t.wait("edit sharing")
     t.send("a")
     t.wait("Invite user")
