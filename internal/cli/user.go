@@ -35,7 +35,7 @@ Your owned workers stay yours: other users can neither see nor use them,
 and admins are not exempt. Share one later with ` + "`lazylongarm worker share`" + `.`,
 		Args: cobra.ArbitraryArgs, RunE: groupHelp,
 	}
-	c.AddCommand(userListCommand(o), userSelfCommand(o), userInviteCommand(o), userRemoveCommand(o), userSetCommand(o))
+	c.AddCommand(userListCommand(o), userSelfCommand(o), userInviteCommand(o), userRemoveCommand(o), userSetCommand(o), userPairCommand(o))
 	return c
 }
 
@@ -260,7 +260,10 @@ Omit the name for a guided invite. Sharing permission grants no access by itself
 			if err != nil {
 				return err
 			}
-			if _, ok := users.Find(name); ok {
+			if existing, ok := users.Find(name); ok {
+				if existing.DeviceCount > 0 || existing.WorkerCount > 0 {
+					return usage("%s already has machines. run lazylongarm --hub %s user pair %s for the next device. Never approve as another user", name, h.ID, name)
+				}
 				return usage("user %s already exists (a new code for a user without devices: longarm admin user code %s)", name, name)
 			}
 			list, err := client.Workers(ctx)
@@ -279,6 +282,9 @@ Omit the name for a guided invite. Sharing permission grants no access by itself
 					body += "This is the hub's first user: it separates users from now on.\n"
 				}
 				body += fmt.Sprintf("Panel: %t · Max jobs: %d (0 unlimited) · Can share: %t\n", panel, maxJobs, canShare)
+				if !panel {
+					body += "For later clients on v0.1.42 without an identity provider, enable --panel before first join.\n"
+				}
 				if canShare {
 					body += sharingNotice + "\n"
 				}
@@ -351,7 +357,7 @@ Omit the name for a guided invite. Sharing permission grants no access by itself
 				return writeJSON(cmd.OutOrStdout(), map[string]any{"user": name, "invite": outPath, "expires": inv.Expires})
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Added user %s. Invite written to %s (mode 0600); the code expires %s.\n", name, outPath, inv.Expires.Local().Format("01-02 15:04"))
-			fmt.Fprintln(cmd.OutOrStdout(), "Send it over a private channel. Their machines will be theirs only; `lazylongarm user ls` shows counts.")
+			fmt.Fprintln(cmd.OutOrStdout(), "Send it privately. Wait until `lazylongarm user ls` shows a device before sharing a worker.")
 			return nil
 		},
 	}

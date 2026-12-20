@@ -278,12 +278,22 @@ func RenderInvite(inv Invite) string {
 		w("Compare the sums with `SHA256SUMS` on https://github.com/%s/releases/tag/%s.", inv.Repo, inv.Version)
 	}
 	w("")
-	w("## 2. Make your computer a client (once)")
+	w("## 2. Join the first client")
+	w("")
+	w("Use the code on the intended first device only. Ask owners to wait until you join before sharing workers with you.")
 	w("")
 	w("```sh")
 	w("~/.local/bin/longarm join %s %s --ca-fingerprint %s", inv.HubAddress, inv.Code.Reveal(), inv.Fingerprint)
 	w("~/.local/bin/longarm whoami   # user %s", inv.User)
 	w("```")
+	w("")
+	w("### Later clients")
+	w("")
+	w("Run `longarm login %s --link --no-browser --ca-fingerprint %s` on the new client.", inv.HubAddress, inv.Fingerprint)
+	w("Approve its code at the hub panel's `/link` page as `%s`. Do not use another user's session.", inv.User)
+	if inv.Password.Empty() {
+		w("No panel login was included. Without an identity provider, arrange your own panel login before joining the first client on v0.1.42.")
+	}
 	w("")
 	w("## 3. Enroll each machine that should run jobs")
 	w("")

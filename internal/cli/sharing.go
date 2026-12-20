@@ -124,7 +124,7 @@ func userSetCommand(o *options) *cobra.Command {
 
 func workerShareCommand(o *options, verb string) *cobra.Command {
 	var hub, user string
-	var yes bool
+	var yes, recipientReady bool
 	cmd := &cobra.Command{
 		Use:               verb + " WORKER --user USER",
 		Args:              cobra.ExactArgs(1),
@@ -166,12 +166,12 @@ func workerShareCommand(o *options, verb string) *cobra.Command {
 					}
 					field.Kind = wizard.Select
 					for _, u := range users.Users {
-						if !u.Disabled && u.Name != who.User {
+						if !u.Disabled && u.Name != who.User && u.DeviceCount > 0 {
 							field.Options = append(field.Options, wizard.Choice{Value: u.Name, Label: u.Name})
 						}
 					}
 					if len(field.Options) == 0 {
-						return usage("invite another active user first")
+						return usage("no eligible recipients: wait for the other user to join their first device before sharing")
 					}
 				}
 				if verb == "unshare" {
@@ -197,6 +197,12 @@ func workerShareCommand(o *options, verb string) *cobra.Command {
 			}
 			body := fmt.Sprintf("Hub %s · owner %s · worker %s · recipient %s\n", h.ID, who.User, name, user)
 			if verb == "share" {
+				if who.Role != "admin" {
+					body += "Confirm the recipient already has a signed-in client. An early share blocks their first join code.\n"
+					if yes && !recipientReady {
+						return usage("a client cannot check device counts. Confirm the recipient has joined their first device and pass --recipient-ready with --yes")
+					}
+				}
 				body += "This allows running commands on this worker only. No reverse grant.\n"
 				if node.Isolation != "per-user" {
 					body += "Warning: shared OS account. Its files, SSH keys and client credentials may give access to other machines. Check these first."
@@ -206,6 +212,20 @@ func workerShareCommand(o *options, verb string) *cobra.Command {
 			}
 			if err := o.reviewAccess(cmd, yes, verb+" "+name, body); err != nil {
 				return err
+			}
+			// Read again after review. The last device may have left while the picker was open.
+			if verb == "share" && who.Role == "admin" {
+				users, err := c.AdminUsers(cmd.Context())
+				if err != nil {
+					return fmt.Errorf("check recipient before sharing: %w", err)
+				}
+				u, ok := users.Find(user)
+				if !ok || u.Disabled {
+					return usage("choose an active user on this hub")
+				}
+				if u.DeviceCount == 0 {
+					return usage("%s has no signed-in client. Sharing now can block their first join code. Have them sign in first, verify with lazylongarm user ls, then retry", user)
+				}
 			}
 			if _, err := c.Run(cmd.Context(), 30*time.Second, nil, "worker", verb, name, "--user", user); err != nil {
 				return err
@@ -218,6 +238,9 @@ func workerShareCommand(o *options, verb string) *cobra.Command {
 		}}
 	cmd.Flags().StringVar(&hub, "hub", "", "client hub")
 	cmd.Flags().StringVar(&user, "user", "", "recipient of the direct grant")
+	if verb == "share" {
+		cmd.Flags().BoolVar(&recipientReady, "recipient-ready", false, "non-admin scripts only: confirm the recipient has a signed-in client (required with --yes)")
+	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "skip confirmation")
 	return cmd
 }

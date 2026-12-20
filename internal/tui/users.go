@@ -52,6 +52,7 @@ func (m *Model) userActions() []action {
 		{"sharing", "edit sharing", []string{"e"}, ready && ok, func() tea.Cmd {
 			return m.runTool("Edit sharing", "user", "set", u.Name, fmt.Sprintf("--can-share=%t", !u.CanShare))
 		}},
+		{"pair", "pair device", []string{"p"}, ready && ok && !u.Disabled, func() tea.Cmd { return m.runTool("Pair device", "user", "pair", u.Name) }},
 		{"details", "details", []string{"enter"}, ok, func() tea.Cmd { m.focusDetail = true; return nil }},
 	}
 }
@@ -129,6 +130,14 @@ func (m *Model) userDetails() []string {
 			m.kv("panel", yesNo(u.Panel)),
 			m.kv("can share", yesNo(u.CanShare)),
 			m.kv("teams", strings.Join(u.Teams, ", ")))
+		if u.DeviceCount == 0 {
+			lines = append(lines, "", m.th.Warn.Render("Wait for the first client before sharing."), "An early grant blocks the first join code.")
+		} else {
+			lines = append(lines, "", "Next client: press p to pair", "Approve at /link as "+u.Name+".")
+			if !u.Panel {
+				lines = append(lines, "No user panel login listed.", "Check sign-in options before pairing.")
+			}
+		}
 		if u.Name != m.whoami.User && m.refreshErr == "" && !m.lastOK.IsZero() {
 			var names []string
 			for _, r := range m.rows {

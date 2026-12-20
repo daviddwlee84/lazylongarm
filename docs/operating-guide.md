@@ -211,6 +211,12 @@ fleet workers and an admin certificate without a user record.
 
 ### Invite and share
 
+**Join the first client before granting access.** A direct share can block
+an outstanding first-device code. If this happens, the owners must remove
+direct grants, wait for the first client to join and then restore the grants.
+On v0.1.42 without an identity provider, use `--panel` when inviting a user
+who may need more clients. A shared worker and a client are different.
+
 Press **5** and **a** in the dashboard or run `lazylongarm user invite`.
 Review the user name, code lifetime, job limit, panel login, sharing
 permission and private file path. A blank path saves the invitation to
@@ -219,7 +225,7 @@ Use `--out` with `--json` so the code stays out of structured output.
 
 ```sh
 # Hub administrator
-lazylongarm user invite bob --out bob.md --can-share
+lazylongarm user invite bob --out bob.md --can-share --panel
 lazylongarm user ls
 # On an existing account
 lazylongarm user set bob --can-share=true
@@ -240,14 +246,34 @@ Admin certificates can share their own workers even with this flag off.
 Remove grants before switching the flag off. Existing grants remain and
 regular users need the flag to revoke them. Removing a direct grant leaves
 team and everyone grants in place. For scripts, pass `--yes` to confirm
-`user set`, `worker share` and `worker unshare`.
+`user set`, `worker share` and `worker unshare`. Admins can only share with
+active users who have a device. Non-admin clients cannot query the user
+directory. Confirm the recipient has signed in first and include
+`--recipient-ready` when scripting `worker share --yes`. This flag never
+bypasses the admin check.
 
 ### Later devices
+
+On the admin machine, press `5` then `p` or run
+`lazylongarm user pair bob --role both`. Choose `client`, `worker` or
+`both`. The helper checks the user's panel status and prints a command
+for the new machine. Use `--idp` only for a configured identity provider.
+Pairing does **not** bind the typed user name. Check the identity in the
+browser before approving. Deny a request that would grant admin access.
+
+The new **client** generates the pairing code. An admin cannot issue a
+second first-device code. Use the intended user's own panel session at
+`/link`. On a hub without an identity provider, if the user has no panel
+login, supported newer versions (including v0.1.46) provide
+`longarm panel-login` on an existing signed-in client. Both hub and
+client must support it. Keep the printed password and TOTP secret private.
+For a **worker only**, run `longarm worker add NAME` as the intended owner
+and use its instructions on the worker.
 
 Once a user has a device, a new machine of theirs signs in itself and is
 approved in a browser (upstream's pairing, like an OAuth device code):
 
-1. On the machine: `longarm login <hub> --ca-fingerprint <sha256> --no-browser`.
+1. On the machine run `longarm login <hub> --link --ca-fingerprint <sha256> --no-browser`.
    It prints a `/link` URL and an 8-character code, and waits up to 10
    minutes. Always name the hub: without it, a machine whose `longarm` never
    signed in picks the hub built into the release (upstream's), not the one
@@ -260,7 +286,7 @@ approved in a browser (upstream's pairing, like an OAuth device code):
 3. Sign in, type the code, check the host name and node key, approve. A
    certificate this machine already had for another user is removed.
 
-Who may approve, on a hub without an identity provider:
+On v0.1.42 without an identity provider, check the approval role carefully.
 
 | Panel login | How it is made | The device gets |
 |---|---|---|
@@ -399,7 +425,7 @@ half may already be gone) and refuses workers without the label.
 | 2 Jobs | active jobs (and the last 30 min; `t` shows all) with a live log tail that follows new output until you scroll up; a multi-line command (a `bash -lc` script) is one row, shown in full above the log | `n` run a job (`job run`, worker `auto`) · `f` follow log (`longarm logs -f`) · `K` kill (confirm, `--if-created-at`) |
 | 3 Hub | hub profile, `hub status` checks (incl. panel logins), `longarm doctor` | `S` hub setup · `p` panel (tunnel on/off, or the tailnet/public URL) · `U` panel login · `A` panel access |
 | 4 Ports | saved forward profiles merged with the forwards the longarm daemon runs (`up`, `down`, `ad-hoc`, `conflict`); details add the page title and the equivalent commands | `o`/Enter open in the browser · `u` start · `d` stop · `S` save an ad-hoc forward as a profile · `a` new forward (the `forward start` form) · `e` edit or rename a profile (the `forward edit` form) · `E` edit the config file in `$EDITOR` · `U` start every saved one · `X` delete a profile (confirm) |
-| 5 Users | User separation, device and worker counts, panel login, teams and sharing permissions | Admins can press `a` to invite, `e` to change sharing permission and Enter for details |
+| 5 Users | User separation, device and worker counts, panel login, teams and sharing permissions | Admins can press `a` to invite, `e` to change sharing permission, `p` to pair a device and Enter for details |
 
 The hub keeps revoked workers' records for good (they feed its revocation
 list), so there is nothing to delete; Fleet and `worker ls` hide them, like
