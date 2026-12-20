@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.12.0 — 2026-12-20
+
+- Press `5` for Users. Admins can invite a user with `a`, change sharing
+  permission with `e` and see which workers they directly shared with a user.
+- Run `user invite` without a name for the guided form. Invitations use
+  new private files and JSON output requires `--out`. Use `--can-share`
+  at invitation time or change permission later with `user set`.
+- Press `w` or `W` in Fleet to share or unshare one owned worker.
+  The CLI equivalents are `worker share WORKER --user USER` and
+  `worker unshare WORKER --user USER`. Check the worker's OS credentials
+  before sharing. Commands running as a shared account can use its logins.
+
 ## v0.11.1 — 2026-12-18
 
 - Show a spinner, elapsed seconds and the current phase during upgrade

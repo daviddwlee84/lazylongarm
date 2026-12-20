@@ -223,6 +223,7 @@ func restoreHint(configDir, backup string) string {
 // Invite is what a new user needs to join the hub and enroll her own
 // machines without the operator's help (and without the web panel).
 type Invite struct {
+	CanShare    bool
 	User        string
 	HubAddress  string
 	Fingerprint string
@@ -322,6 +323,14 @@ func RenderInvite(inv Invite) string {
 		w("")
 		w("User `%s`, password `%s`, TOTP secret `%s` (add it to an authenticator app).", inv.User, inv.Password.Reveal(), inv.TOTP.Reveal())
 	}
+	if inv.CanShare {
+		w("")
+		w("## Optional sharing")
+		w("")
+		w("Each worker starts private. Check the OS account and its credentials before granting access.")
+		w("Run `longarm worker share WORKER --user USER` to grant access to one worker.")
+		w("Run `longarm worker unshare WORKER --user USER` to remove that direct grant.")
+	}
 	return b.String()
 }
 
@@ -342,3 +351,6 @@ func LinkApprover(user string, hasPanel bool) string {
 func LaterDeviceHint(user string, hasPanel bool) string {
 	return fmt.Sprintf("run `longarm login <hub> --ca-fingerprint <sha256> --no-browser` on that machine (without the hub it signs in to the hub built into the release) and approve its code at the panel's /link page (`lazylongarm hub panel`; the URL longarm login prints is wrong when the panel listens on loopback only) with %s; for a worker, `lazylongarm peer add <host>` does this", LinkApprover(user, hasPanel))
 }
+
+// ValidUserName checks the Hub's account name syntax.
+func ValidUserName(name string) bool { return userNameRE.MatchString(name) }

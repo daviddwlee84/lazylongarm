@@ -54,7 +54,7 @@ printf 'longarm %s\n' "$*" >> "$FAKE_LOG"
 F="$FIXTURES"
 case "$1 $2" in
   "version --json") cat "$F/version.json";;
-  "whoami --json") cat "$F/whoami.json";;
+  "whoami --json") if [ -n "$TEST_ADMIN" ]; then printf '{"user":"alice","role":"admin"}'; else cat "$F/whoami.json"; fi;;
   "ssh-config --no-fetch")
     [ "$#" = 3 ] && [ "$3" = worker-1 ] || exit 2
     printf 'Host longarm-worker-1\n  ProxyCommand longarm proxy worker-1\n';;
@@ -428,6 +428,29 @@ def panel_access_cancel(env, log):
     print("hub panel-access (wizard/review/cancel, nothing applied): ok")
 
 
+def users_dashboard(env, log):
+    log.write_text("")
+    t = Terminal([], dict(env, TEST_ADMIN="1"))
+    t.wait("worker-1")
+    t.send("5")
+    t.wait("Can share allows")
+    t.wait("edit sharing")
+    t.send("a")
+    t.wait("Invite user")
+    t.wait("User name")
+    t.send("\x03")
+    t.wait("edit sharing")
+    t.send("e")
+    t.wait("can share = true")
+    t.send("\x03")
+    t.wait("edit sharing")
+    t.send("q")
+    assert t.exit_code() == 0
+    assert "admin user add" not in log.read_text()
+    assert "admin user set" not in log.read_text()
+    print("Users tab, invite and sharing cancellation: ok")
+
+
 def user_invite_cancel(env, log):
     """user invite refuses while a fleet worker exists; with
     --allow-fleet-workers it asks first, and canceling adds nobody."""
@@ -520,6 +543,7 @@ def main():
         companion_remotes_cancel(env, root / "fake.log")
         panel_access_cancel(env, root / "fake.log")
         user_invite_cancel(env, root / "fake.log")
+        users_dashboard(env, root / "fake.log")
         mouse(env)
         no_color(env)
         narrow(env)

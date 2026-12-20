@@ -37,6 +37,7 @@ type VersionInfo struct {
 
 // WhoAmI is `longarm whoami --json` (snake_case).
 type WhoAmI struct {
+	CanShare     bool   `json:"can_share"`
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	User         string `json:"user"`
@@ -53,6 +54,7 @@ type WorkerList struct {
 
 // Node is one machine in the registry.
 type Node struct {
+	Shares     *WorkerShares     `json:"shares,omitempty"`
 	ID         string            `json:"id"`
 	Name       string            `json:"name"`
 	Machine    string            `json:"machine"`
@@ -216,4 +218,25 @@ type DoctorCheck struct {
 	Detail string          `json:"detail"`
 	Fix    string          `json:"fix"`
 	Data   json.RawMessage `json:"data,omitempty"`
+}
+
+// WorkerShares records explicit grants on a single worker.
+type WorkerShares struct {
+	Users    []string `json:"users,omitempty"`
+	Teams    []string `json:"teams,omitempty"`
+	Everyone bool     `json:"everyone,omitempty"`
+}
+
+func (s *WorkerShares) String() string {
+	if s == nil {
+		return ""
+	}
+	names := append([]string{}, s.Users...)
+	for _, team := range s.Teams {
+		names = append(names, "team/"+team)
+	}
+	if s.Everyone {
+		names = append(names, "everyone")
+	}
+	return strings.Join(names, ", ")
 }

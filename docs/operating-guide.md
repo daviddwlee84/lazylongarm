@@ -209,6 +209,39 @@ Programs that loaded the old certificate before step 1 (`longarm mcp` in agent
 sessions, the tray) keep using it; restart them. `status --doctor` warns about
 fleet workers and an admin certificate without a user record.
 
+### Invite and share
+
+Press **5** and **a** in the dashboard or run `lazylongarm user invite`.
+Review the user name, code lifetime, job limit, panel login, sharing
+permission and private file path. A blank path saves the invitation to
+`~/<user>-invite.md`. Existing files are protected. Send it privately.
+Use `--out` with `--json` so the code stays out of structured output.
+
+```sh
+# Hub administrator
+lazylongarm user invite bob --out bob.md --can-share
+lazylongarm user ls
+# On an existing account
+lazylongarm user set bob --can-share=true
+
+# As bob, on a client signed in to this hub
+lazylongarm worker share build-box --user alice
+lazylongarm worker ls
+lazylongarm worker unshare build-box --user alice
+```
+
+Sharing gives access to **one worker in one direction**. Other workers,
+including new ones, stay private unless shared. Check the worker's OS
+account before granting access. With shared OS isolation, recipients may
+use that account's SSH keys, signed-in clients and other credentials.
+
+The sharing flag lets an owner grant access to users, teams or everyone.
+Admin certificates can share their own workers even with this flag off.
+Remove grants before switching the flag off. Existing grants remain and
+regular users need the flag to revoke them. Removing a direct grant leaves
+team and everyone grants in place. For scripts, pass `--yes` to confirm
+`user set`, `worker share` and `worker unshare`.
+
 ### Later devices
 
 Once a user has a device, a new machine of theirs signs in itself and is
@@ -362,10 +395,11 @@ half may already be gone) and refuses workers without the label.
 
 | Tab | Shows | Actions |
 |---|---|---|
-| 1 Fleet | hub registry merged with managed targets: state, CPU, memory; details add path (relay/direct), labels, last seen. Revoked workers are hidden (`t` shows them) | `n` run a job on it (`job run`) · `f` forward one of its ports (then the Ports tab) · `a` add worker · `C` add a Colab worker · `P` add peer · `x`/Enter run `uname -a` · `s` `longarm ssh` · `S` set up SSH alias · `R` register in hc/herdr · `D` dotfiles · `A` approve a pending node (admins) · `X` revoke (confirm; a Colab worker: `worker colab rm`, which also stops its VM) |
+| 1 Fleet | `w` shares an owned worker and `W` removes a direct grant. The details show access and OS isolation. The hub registry merged with managed targets: state, CPU, memory; details add path (relay/direct), labels, last seen. Revoked workers are hidden (`t` shows them) | `n` run a job on it (`job run`) · `f` forward one of its ports (then the Ports tab) · `a` add worker · `C` add a Colab worker · `P` add peer · `x`/Enter run `uname -a` · `s` `longarm ssh` · `S` set up SSH alias · `R` register in hc/herdr · `D` dotfiles · `A` approve a pending node (admins) · `X` revoke (confirm; a Colab worker: `worker colab rm`, which also stops its VM) |
 | 2 Jobs | active jobs (and the last 30 min; `t` shows all) with a live log tail that follows new output until you scroll up; a multi-line command (a `bash -lc` script) is one row, shown in full above the log | `n` run a job (`job run`, worker `auto`) · `f` follow log (`longarm logs -f`) · `K` kill (confirm, `--if-created-at`) |
 | 3 Hub | hub profile, `hub status` checks (incl. panel logins), `longarm doctor` | `S` hub setup · `p` panel (tunnel on/off, or the tailnet/public URL) · `U` panel login · `A` panel access |
 | 4 Ports | saved forward profiles merged with the forwards the longarm daemon runs (`up`, `down`, `ad-hoc`, `conflict`); details add the page title and the equivalent commands | `o`/Enter open in the browser · `u` start · `d` stop · `S` save an ad-hoc forward as a profile · `a` new forward (the `forward start` form) · `e` edit or rename a profile (the `forward edit` form) · `E` edit the config file in `$EDITOR` · `U` start every saved one · `X` delete a profile (confirm) |
+| 5 Users | User separation, device and worker counts, panel login, teams and sharing permissions | Admins can press `a` to invite, `e` to change sharing permission and Enter for details |
 
 The hub keeps revoked workers' records for good (they feed its revocation
 list), so there is nothing to delete; Fleet and `worker ls` hide them, like

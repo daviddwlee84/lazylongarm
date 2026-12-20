@@ -1,4 +1,4 @@
-// Package tui is lazylongarm's dashboard: Fleet, Jobs and Hub tabs over the
+// Package tui is lazylongarm's dashboard: Fleet, Jobs, Hub, Ports and Users tabs over the
 // same services as the CLI. Slow work runs in commands; results carry a
 // generation so late answers never overwrite newer state. Wizards run as the
 // same Cobra commands through Bubble Tea's terminal handoff.
@@ -50,9 +50,11 @@ const (
 	tabJobs
 	tabHub
 	tabPorts
+	tabUsers
+	tabCount
 )
 
-var tabNames = []string{"Fleet", "Jobs", "Hub", "Ports"}
+var tabNames = []string{"Fleet", "Jobs", "Hub", "Ports", "Users"}
 
 // Model is the dashboard state.
 type Model struct {
@@ -87,13 +89,17 @@ type Model struct {
 	// showRevoked lists revoked workers too. The hub keeps their records for
 	// good (they drive its revocation list), so they are hidden by default,
 	// like `longarm admin nodes` without --all.
-	showRevoked bool
-	selected    [4]string // stable id per tab
-	refreshGen  uint64
-	refreshing  bool
-	lastOK      time.Time
-	refreshErr  string
-	whoami      *longarm.WhoAmI
+	showRevoked               bool
+	selected                  [tabCount]string // stable id per tab
+	refreshGen                uint64
+	refreshing                bool
+	lastOK                    time.Time
+	refreshErr                string
+	whoami                    *longarm.WhoAmI
+	users                     longarm.UserList
+	usersPending, usersLoaded bool
+	usersGen                  uint64
+	usersErr                  string
 
 	hubChecks  []fleet.HubCheck
 	hubGen     uint64
@@ -564,7 +570,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		cmds := []tea.Cmd{tick(m.opts.Refresh)}
 		if !m.toolBusy {
-			cmds = append(cmds, m.refresh(), m.loadForwards())
+			cmds = append(cmds, m.refresh(), m.loadForwards(), m.loadUsers())
 			if j, ok := m.selectedJob(); ok && m.tab == tabJobs && j.Job.Active() {
 				cmds = append(cmds, m.fetchLog(j))
 			}
@@ -612,6 +618,23 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.whoami = msg.w
+		if !m.isAdmin() {
+			m.clearUsers()
+		}
+		return m, m.loadUsers()
+	case usersMsg:
+		if msg.gen != m.usersGen || !m.isAdmin() {
+			return m, nil
+		}
+		m.usersPending = false
+		m.usersLoaded = msg.err == nil
+		m.usersErr = ""
+		m.users = msg.list
+		if msg.err != nil {
+			m.users = longarm.UserList{}
+			m.usersErr = shortErr(msg.err)
+		}
+		m.clampSelection()
 		return m, nil
 	case fwdListMsg:
 		return m, m.onForwards(msg)
@@ -725,6 +748,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setStatus("info", msg.label+": canceled")
 		default:
 			m.setStatus("err", msg.label+": "+shortErr(msg.err))
+		}
+		if m.tab == tabUsers {
+			m.usersGen++
+			m.usersPending = false
 		}
 		if m.opts.ReloadCfg != nil {
 			cfg, err := m.opts.ReloadCfg()
@@ -865,7 +892,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		m.scrollDetail(l, page)
 		return m, nil
-	case "1", "2", "3", "4":
+	case "1", "2", "3", "4", "5":
 		return m, m.switchTab(int(k[0] - '1'))
 	case "left", "h", "shift+tab":
 		if k == "shift+tab" && m.focusDetail {
@@ -904,7 +931,7 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.afterMove()
 	case "r":
 		m.refreshing = false
-		cmds := []tea.Cmd{m.refresh()}
+		cmds := []tea.Cmd{m.refresh(), m.loadWhoAmI()}
 		if m.tab == tabHub {
 			m.hubPending = false
 			cmds = append(cmds, m.loadHub())
@@ -932,6 +959,8 @@ func (m *Model) switchTab(t int) tea.Cmd {
 	m.detailScroll, m.detailFollow, m.drag = 0, t == tabJobs, nil
 	m.clampSelection()
 	switch t {
+	case tabUsers:
+		return m.loadUsers()
 	case tabHub:
 		if m.hubChecks == nil {
 			return m.loadHub()
@@ -982,6 +1011,12 @@ func (m *Model) ids() []string {
 			out = append(out, j.Job.Spec.ID+"@"+j.Job.CreatedAt)
 		}
 		return out
+	case tabUsers:
+		var ids []string
+		for _, u := range m.users.Users {
+			ids = append(ids, u.Name)
+		}
+		return ids
 	case tabPorts:
 		out := make([]string, len(m.fwd))
 		for i, r := range m.fwd {
@@ -1013,7 +1048,7 @@ func (m *Model) moveTo(i int) {
 }
 
 func (m *Model) clampSelection() {
-	for _, t := range []int{tabFleet, tabJobs, tabPorts} {
+	for _, t := range []int{tabFleet, tabJobs, tabPorts, tabUsers} {
 		saved := m.tab
 		m.tab = t
 		ids := m.ids()
@@ -1114,11 +1149,14 @@ func (m *Model) actions() []action {
 	var out []action
 	hasHub := m.hub != nil
 	switch m.tab {
+	case tabUsers:
+		return m.userActions()
 	case tabFleet:
 		row, ok := m.selectedRow()
 		live := ok && row.InHub && row.State != "revoked"
 		colabRow := live && row.Labels["provider"] == "colab"
 		admin := m.whoami != nil && m.whoami.Role == "admin"
+		mine := live && row.State != "pending" && row.Owner != "" && m.whoami != nil && row.Owner == m.whoami.User && (admin || m.whoami.CanShare) && !m.toolBusy
 		revoked := m.revokedCount()
 		out = append(out,
 			action{"run", "run job", []string{"n"}, live && row.Online && !m.toolBusy, func() tea.Cmd { return m.runJob(row.Name) }},
@@ -1147,6 +1185,8 @@ func (m *Model) actions() []action {
 			action{"dotfiles", "dotfiles", []string{"D"}, ok && row.SSHHost != "" && !m.toolBusy, func() tea.Cmd {
 				return m.runTool("Dotfiles on "+row.Name, "companion", "dotfiles", row.Name)
 			}},
+			action{"share", "share", []string{"w"}, mine, func() tea.Cmd { return m.runTool("Share worker", "worker", "share", row.Name) }},
+			action{"unshare", "unshare", []string{"W"}, mine, func() tea.Cmd { return m.runTool("Unshare worker", "worker", "unshare", row.Name) }},
 			action{"approve", "approve", []string{"A"}, ok && row.InHub && row.State == "pending" && admin, func() tea.Cmd {
 				m.overlay, m.confirmFocus = "confirm", 1
 				m.confirm = &confirmation{

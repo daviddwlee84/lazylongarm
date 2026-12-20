@@ -18,7 +18,7 @@ func (m *Model) toolArgs(args []string) []string {
 		return args
 	}
 	switch args[0] {
-	case "job", "worker", "peer", "forward", "companion", "mount":
+	case "user", "job", "worker", "peer", "forward", "companion", "mount":
 	case "hub":
 		if args[1] != "panel-user" && args[1] != "panel-access" {
 			return args
@@ -135,7 +135,8 @@ func (m *Model) chooseHub(i int) tea.Cmd {
 	m.rows, m.jobs, m.fwd, m.whoami = nil, nil, nil, nil
 	m.hubChecks, m.doctor = nil, nil
 	m.lastOK, m.refreshErr, m.fwdErr = time.Time{}, "", ""
-	m.selected = [4]string{}
+	m.selected = [tabCount]string{}
+	m.clearUsers()
 	m.jumpReady, m.jumpPorts, m.jumpSince = false, false, time.Time{}
 	m.press, m.drag, m.detailScroll = nil, nil, 0
 	m.focusDetail, m.detailFollow = false, m.tab == tabJobs
