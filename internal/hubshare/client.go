@@ -1,6 +1,9 @@
 package hubshare
 
 import (
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -49,7 +52,19 @@ func CheckClient(c *config.Config, h config.Hub) (string, error) {
 	if err != nil {
 		return dir, err
 	}
-	return dir, m.Matches(h)
+	if err := m.Matches(h); err != nil {
+		return dir, err
+	}
+	if h.Profile != nil {
+		key, err := ClientKey(dir)
+		if err != nil {
+			return dir, err
+		}
+		if key != h.Profile.PublicKey {
+			return dir, fmt.Errorf("client key changed for profile %q; verify identity with profile add before using it", h.Profile.Name)
+		}
+	}
+	return dir, nil
 }
 
 // SelectClient sets only the effective in-memory view. Keep bootstrap and
@@ -62,7 +77,7 @@ func SelectClient(c *config.Config, id string) error {
 		}
 		return fmt.Errorf("no hub %q; see `lazylongarm hub list`", id)
 	}
-	if len(c.Hubs) > 1 {
+	if len(c.Hubs) > 1 || h.Profile != nil {
 		dir, err := CheckClient(c, *h)
 		if err != nil {
 			return fmt.Errorf("hub %q (%s): %w; check `lazylongarm hub list` and config_dir", h.ID, dir, err)
@@ -71,4 +86,22 @@ func SelectClient(c *config.Config, id string) error {
 	}
 	c.ActiveHub = h.ID
 	return nil
+}
+
+// ClientKey survives certificate renewal with the same key and detects a
+// different client in a reused directory. Never read the private key.
+func ClientKey(dir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "tls", "node.crt"))
+	if err != nil {
+		return "", err
+	}
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return "", fmt.Errorf("missing client certificate in %s", dir)
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(cert.RawSubjectPublicKeyInfo)), nil
 }

@@ -51,8 +51,8 @@ func (m *Model) reloadClient(cfg *config.Config) error {
 
 func (m *Model) openHubs() {
 	switch {
-	case m.cfg == nil || len(m.cfg.Hubs) < 2:
-		m.setStatus("info", "Add a second client with hub import --id <id> --longarm-config-dir <dir>")
+	case m.cfg == nil || m.hub == nil:
+		return
 	case m.panel != nil:
 		m.setStatus("warn", "Close the panel tunnel first (3, then p)")
 	case m.panelPending || m.toolBusy || m.fwdBusy || m.mutations != 0:
@@ -81,20 +81,29 @@ func (m *Model) hubKey(k string) tea.Cmd {
 		m.moveHub(-1)
 	case "enter":
 		return m.chooseHub(m.hubIndex)
+	case "a", "i":
+		m.overlay = ""
+		if k == "i" {
+			return m.runTool("Import client profile", "profile", "import")
+		}
+		return m.runTool("Add client profile", "profile", "add")
 	case "D":
 		if m.cfg.Hubs[m.hubIndex].ID != m.hub.ID {
 			m.setStatus("warn", "Switch with Enter before saving a new default")
 			return nil
 		}
 		m.overlay = ""
-		return m.runTool("Set default hub", "hub", "use", m.hub.ID)
+		return m.runTool("Set default profile", "profile", "use", m.hub.ProfileName())
 	}
 	return nil
 }
 
 func (m *Model) hubChoice(i int) string {
 	h := m.cfg.Hubs[i]
-	line := "  " + h.ID
+	line := "  " + h.ProfileName()
+	if p := h.Profile; p != nil {
+		line += "  " + p.User + " (" + p.Role + ")"
+	}
 	if h.ID == m.hub.ID {
 		line += "  [current]"
 	}
@@ -105,11 +114,11 @@ func (m *Model) hubChoice(i int) string {
 }
 
 func (m *Model) hubBox(l layout) []string {
-	footer := "j/k select · Enter switch · Esc cancel"
+	footer := "Enter switch · a add · i import · Esc cancel"
 	if m.cfg.Hubs[m.hubIndex].ID == m.hub.ID && m.hub.ID != m.cfg.DefaultID() {
-		footer = "D set as default · j/k select · Esc cancel"
+		footer = "D set default · a add · i import · Esc cancel"
 	}
-	return m.th.Box(l.modalLines, l.modal.W, l.modal.H, theme.BoxOpts{Title: "Switch hub · this dashboard only", Footer: footer, Focused: true})
+	return m.th.Box(l.modalLines, l.modal.W, l.modal.H, theme.BoxOpts{Title: "Client profiles · this dashboard only", Footer: footer, Focused: true})
 }
 
 func (m *Model) chooseHub(i int) tea.Cmd {
@@ -143,7 +152,7 @@ func (m *Model) chooseHub(i int) tea.Cmd {
 	clear(m.execOut)
 	clear(m.logs)
 	clear(m.fwdHTTP)
-	m.setStatus("ok", fmt.Sprintf("Hub %s · this dashboard only (H then D to save as default)", id))
+	m.setStatus("ok", fmt.Sprintf("Profile %s · this dashboard only (H then D to save as default)", m.hub.ProfileName()))
 	cmds := []tea.Cmd{m.refresh(), m.loadWhoAmI(), m.loadForwards()}
 	if m.tab == tabHub {
 		cmds = append(cmds, m.loadHub())

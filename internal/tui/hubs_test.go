@@ -117,3 +117,18 @@ func TestHubPickerBlocksBusyAndInvalidSwitches(t *testing.T) {
 		t.Fatalf("invalid switch: %s", m.status)
 	}
 }
+
+func TestProfilePickerSingleClient(t *testing.T) {
+	h := testHub(t, "legacy")
+	h.Profile = &config.ClientProfile{Name: "home", User: "alice", Role: "admin"}
+	m := New(Options{Config: &config.Config{Hubs: []config.Hub{h}}})
+	m.Update(key("H"))
+	if m.overlay != "hubs" || !strings.Contains(viewText(m), "alice (admin)") || !strings.Contains(viewText(m), "i import") {
+		t.Fatal(viewText(m))
+	}
+	m.Update(key("esc"))
+	m.whoami = &longarm.WhoAmI{Name: "laptop", User: "bob", Role: "client"}
+	if !strings.Contains(viewText(m), "bob (client)") {
+		t.Fatal(viewText(m))
+	}
+}

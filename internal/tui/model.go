@@ -868,6 +868,9 @@ func (m *Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.overlay, m.helpScroll = "help", 0
 		return m, nil
 	case "H":
+		if m.hub == nil && m.cfg != nil {
+			return m, m.runTool("Import client profile", "profile", "import")
+		}
 		m.openHubs()
 		return m, nil
 	case "M":
