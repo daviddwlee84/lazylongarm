@@ -48,6 +48,7 @@ func TestHubPickerIsolatesTheDashboardAndHandoffs(t *testing.T) {
 	cfg := &config.Config{DefaultHub: a.ID, ActiveHub: a.ID, Hubs: []config.Hub{a, b}}
 	m := New(Options{Config: cfg})
 	m.Update(refreshMsg{nodes: nodes("build")})
+	m.users = longarm.UserList{Users: []longarm.User{{Name: "old"}}}
 	m.logs["same"] = logState{text: "old"}
 	m.execOut["build"] = "old"
 	m.Update(key("H"))
@@ -68,7 +69,7 @@ func TestHubPickerIsolatesTheDashboardAndHandoffs(t *testing.T) {
 	} {
 		m.Update(msg)
 	}
-	if m.whoami != nil || m.selected[tabFleet] != "" || len(m.rows)+len(m.logs)+len(m.execOut)+len(m.fwd)+len(m.fwdHTTP)+len(m.doctor) != 0 {
+	if m.whoami != nil || m.selected[tabFleet] != "" || len(m.users.Users)+len(m.rows)+len(m.logs)+len(m.execOut)+len(m.fwd)+len(m.fwdHTTP)+len(m.doctor) != 0 {
 		t.Fatal("stale messages affected the new hub")
 	}
 	m.Update(refreshMsg{gen: m.refreshGen, nodes: nodes("build")})
@@ -77,7 +78,7 @@ func TestHubPickerIsolatesTheDashboardAndHandoffs(t *testing.T) {
 		t.Fatal(viewText(m))
 	}
 	m.Update(key("esc"))
-	for _, args := range [][]string{{"worker", "add"}, {"job", "run"}, {"companion", "ssh-config", "build"}, {"mount", "open", "build", "--interactive"}, {"forward", "start"}, {"hub", "panel-user"}} {
+	for _, args := range [][]string{{"user", "invite"}, {"worker", "share", "build"}, {"worker", "add"}, {"job", "run"}, {"companion", "ssh-config", "build"}, {"mount", "open", "build", "--interactive"}, {"forward", "start"}, {"hub", "panel-user"}} {
 		if got := m.toolArgs(args); !slices.Equal(got, append([]string{"--hub", "team"}, args...)) {
 			t.Errorf("bad handoff %v", got)
 		}

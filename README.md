@@ -71,7 +71,7 @@ go build -o bin/lazylongarm ./cmd/lazylongarm
 bin/lazylongarm hub setup      # wizard: pick an SSH host, review the plan, apply
 bin/lazylongarm worker add     # wizard: pick an SSH host or this machine
 bin/lazylongarm peer add       # the same, and the machine's longarm can dispatch too
-bin/lazylongarm                # dashboard: Fleet · Jobs · Hub
+bin/lazylongarm                # dashboard: Fleet · Jobs · Hub · Ports · Users
 bin/lazylongarm hub panel      # Longarm's web panel through an SSH tunnel
 bin/lazylongarm hub panel-access tailnet   # optional: panel on your tailnet (or public HTTPS)
 ```

@@ -23,21 +23,23 @@ import (
 
 // Row merges a configured target with the hub's view.
 type Row struct {
-	Name      string   `json:"name"`
-	SSHHost   string   `json:"ssh_host,omitempty"`
-	Managed   bool     `json:"managed"` // lazylongarm installed it
-	InHub     bool     `json:"in_hub"`
-	Online    bool     `json:"online"`
-	State     string   `json:"state"`
-	Platform  string   `json:"platform,omitempty"`
-	Version   string   `json:"version,omitempty"`
-	Path      string   `json:"path,omitempty"`
-	Endpoints []string `json:"-"` // advertised addresses for the local copy menu only
-	CPU       float64  `json:"cpu_percent"`
-	Mem       float64  `json:"mem_percent"`
-	Jobs      int      `json:"jobs_active"`
-	Owner     string   `json:"owner,omitempty"`
-	LastSeen  string   `json:"last_seen,omitempty"`
+	Shares    *longarm.WorkerShares `json:"shares,omitempty"`
+	Isolation string                `json:"isolation,omitempty"`
+	Name      string                `json:"name"`
+	SSHHost   string                `json:"ssh_host,omitempty"`
+	Managed   bool                  `json:"managed"` // lazylongarm installed it
+	InHub     bool                  `json:"in_hub"`
+	Online    bool                  `json:"online"`
+	State     string                `json:"state"`
+	Platform  string                `json:"platform,omitempty"`
+	Version   string                `json:"version,omitempty"`
+	Path      string                `json:"path,omitempty"`
+	Endpoints []string              `json:"-"` // advertised addresses for the local copy menu only
+	CPU       float64               `json:"cpu_percent"`
+	Mem       float64               `json:"mem_percent"`
+	Jobs      int                   `json:"jobs_active"`
+	Owner     string                `json:"owner,omitempty"`
+	LastSeen  string                `json:"last_seen,omitempty"`
 	// Labels from the hub registry (worker add --label, plus os/arch).
 	Labels map[string]string `json:"labels,omitempty"`
 	// Client is the node name of the machine's own longarm when lazylongarm
@@ -74,7 +76,7 @@ func Merge(cfg *config.Config, nodes []longarm.Node) []Row {
 		if state == "approved" {
 			state = map[bool]string{true: "online", false: "offline"}[n.Online]
 		}
-		r := &Row{Name: n.Name, InHub: true, Online: n.Online, State: state, Platform: n.OS + "/" + n.Arch, Version: n.Version, Path: n.Path(), Endpoints: n.Endpoints, Jobs: n.JobsActive, Owner: n.Owner, LastSeen: n.LastSeen, Labels: n.Labels}
+		r := &Row{Name: n.Name, InHub: true, Online: n.Online, State: state, Platform: n.OS + "/" + n.Arch, Version: n.Version, Path: n.Path(), Endpoints: n.Endpoints, Jobs: n.JobsActive, Owner: n.Owner, Shares: n.Shares, Isolation: n.Isolation, LastSeen: n.LastSeen, Labels: n.Labels}
 		if n.Metrics != nil {
 			r.CPU, r.Mem = n.Metrics.CPUPercent, n.MemPercent()
 		}

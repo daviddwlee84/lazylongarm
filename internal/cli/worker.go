@@ -23,7 +23,7 @@ import (
 
 func workerCommand(o *options) *cobra.Command {
 	c := &cobra.Command{Use: "worker", Short: "Bootstrap and list Longarm workers", Args: cobra.ArbitraryArgs, RunE: groupHelp}
-	c.AddCommand(workerAddCommand(o), workerListCommand(o), workerColabCommand(o))
+	c.AddCommand(workerAddCommand(o), workerListCommand(o), workerColabCommand(o), workerShareCommand(o, "share"), workerShareCommand(o, "unshare"))
 	return c
 }
 
@@ -524,13 +524,13 @@ func workerListCommand(o *options) *cobra.Command {
 				defer fmt.Fprintf(cmd.ErrOrStderr(), "(%s hidden; --all shows them)\n", plural(hidden, "revoked worker"))
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "WORKER\tSTATE\tOWNER\tPATH\tPLATFORM\tCPU%\tMEM%\tJOBS\tSSH\tVERSION\tLABELS")
+			fmt.Fprintln(tw, "WORKER\tSTATE\tOWNER\tSHARED WITH\tPATH\tPLATFORM\tCPU%\tMEM%\tJOBS\tSSH\tVERSION\tLABELS")
 			for _, r := range rows {
 				owner := r.Owner
 				if owner == "" && r.InHub {
 					owner = "fleet"
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%.0f\t%.0f\t%d\t%s\t%s\t%s\n", r.Name, r.State, dash(owner), dash(r.Path), dash(r.Platform), r.CPU, r.Mem, r.Jobs, dash(r.SSHHost), dash(r.Version), dash(r.LabelText()))
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%.0f\t%.0f\t%d\t%s\t%s\t%s\n", r.Name, r.State, dash(owner), dash(r.Shares.String()), dash(r.Path), dash(r.Platform), r.CPU, r.Mem, r.Jobs, dash(r.SSHHost), dash(r.Version), dash(r.LabelText()))
 			}
 			return tw.Flush()
 		},

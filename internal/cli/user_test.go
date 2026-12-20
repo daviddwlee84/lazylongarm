@@ -28,6 +28,8 @@ case "$*" in
   "whoami --json") if [ -n "$FAKE_WHOAMI" ]; then printf '%s\n' "$FAKE_WHOAMI"; else echo '{"name":"laptop","role":"admin","user":"laptop","tenancy":false}'; fi ;;
   "admin user ls --json") if [ -n "$FAKE_USERS" ]; then printf '%s\n' "$FAKE_USERS"; else echo '{"users":[],"tenancy":false}'; fi ;;
   "worker ls --json") if [ -n "$FAKE_WORKERS" ]; then printf '%s\n' "$FAKE_WORKERS"; else echo '{"nodes":[{"id":"aaaa1111","name":"worker-1","role":"worker","state":"approved","online":true,"labels":{"os":"linux","gpu":"none"}}]}'; fi ;;
+  "worker share "*|"worker unshare "*) exit 0 ;;
+  "admin user set "*) if [ -n "$FAIL_SET" ]; then echo "set refused" >&2; exit 1; fi; exit 0 ;;
   "admin user add"*)
     echo K7Q2PX
     echo "client certificate alice for user alice, code expires 11-22 10:00" >&2 ;;
@@ -206,5 +208,71 @@ func TestKnownTargetKeepsServiceMode(t *testing.T) {
 	}
 	if _, ok := knownTarget(cfg, "new-box", false); ok {
 		t.Fatal("unknown host matched")
+	}
+}
+
+func TestShareOnlyOwnedWorkers(t *testing.T) {
+	cfg, log := fakeHubLongarm(t)
+	t.Setenv("FAKE_WORKERS", `{"nodes":[{"name":"own","owner":"alice","state":"approved"},{"name":"shared","owner":"bob","state":"approved","shares":{"users":["alice"]}},{"name":"old","owner":"alice","state":"revoked"}]}`)
+	t.Setenv("FAKE_WHOAMI", `{"user":"alice","role":"client","can_share":true}`)
+	for _, verb := range []string{"share", "unshare"} {
+		for _, worker := range []string{"shared", "old", "missing", "own"} {
+			code, _, stderr := runWith(t, cfg, fakeTools(""), "worker", verb, worker, "--user", "bob", "--yes")
+			called := strings.Contains(calls(t, log), "worker "+verb+" "+worker+" --user bob")
+			if (code == 0) != (worker == "own") || called != (worker == "own") {
+				t.Fatalf("%s %s: exit %d %s, calls %s", verb, worker, code, stderr, calls(t, log))
+			}
+		}
+	}
+}
+
+func TestSharingInviteSafety(t *testing.T) {
+	orig := releaseChecksum
+	releaseChecksum = func(context.Context, string, string, string) (string, error) { return "sum", nil }
+	t.Cleanup(func() { releaseChecksum = orig })
+	for _, mode := range []string{"success", "exists", "partial", "no-output"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg, log := fakeHubLongarm(t)
+			t.Setenv("FAKE_WORKERS", `{"nodes":[]}`)
+			path := filepath.Join(t.TempDir(), "invite.md")
+			args := []string{"user", "invite", "bob", "--yes", "--can-share", "--json"}
+			if mode != "no-output" {
+				args = append(args, "--out", path)
+			}
+			if mode == "exists" {
+				if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "partial" {
+				t.Setenv("FAIL_SET", "1")
+			}
+			code, out, stderr := runWith(t, cfg, fakeTools(""), args...)
+			if (code == 0) != (mode == "success") || strings.Contains(out+stderr, "K7Q2PX") {
+				t.Fatalf("exit %d: %s %s", code, out, stderr)
+			}
+			body, _ := os.ReadFile(path)
+			if mode == "exists" || mode == "no-output" {
+				if strings.Contains(calls(t, log), "admin user add") || mode == "exists" && string(body) != "original" {
+					t.Fatal("unsafe invite")
+				}
+				return
+			}
+			if !strings.Contains(string(body), "K7Q2PX") || !strings.Contains(calls(t, log), "admin user set bob --can-share=true") {
+				t.Fatal("missing invite or grant")
+			}
+			if mode == "partial" && !strings.Contains(stderr, "Retry lazylongarm --hub hub-1 user set") {
+				t.Fatal(stderr)
+			}
+		})
+	}
+}
+
+func TestSharingExplicitOff(t *testing.T) {
+	cfg, log := fakeHubLongarm(t)
+	t.Setenv("FAKE_USERS", `{"users":[{"name":"bob","can_share":true}]}`)
+	code, _, stderr := runWith(t, cfg, fakeTools(""), "user", "set", "bob", "--can-share=false", "--yes")
+	if code != 0 || !strings.Contains(calls(t, log), "admin user set bob --can-share=false") {
+		t.Fatal(code, stderr)
 	}
 }

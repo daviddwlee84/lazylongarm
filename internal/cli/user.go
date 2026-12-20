@@ -32,10 +32,10 @@ separates users as soon as the first one exists, so the order matters:
   3. lazylongarm user invite <name>                       a file with everything the new user needs
 
 Your owned workers stay yours: other users can neither see nor use them,
-and admins are not exempt. Share one later with ` + "`longarm worker share`" + `.`,
+and admins are not exempt. Share one later with ` + "`lazylongarm worker share`" + `.`,
 		Args: cobra.ArbitraryArgs, RunE: groupHelp,
 	}
-	c.AddCommand(userListCommand(o), userSelfCommand(o), userInviteCommand(o), userRemoveCommand(o))
+	c.AddCommand(userListCommand(o), userSelfCommand(o), userInviteCommand(o), userRemoveCommand(o), userSetCommand(o))
 	return c
 }
 
@@ -85,10 +85,13 @@ func userListCommand(o *options) *cobra.Command {
 					return err
 				}
 			}
+			fmt.Fprintln(w, "Admin certificates can share their own workers even when CAN SHARE is false.")
 			switch {
 			case lerr != nil:
 				fmt.Fprintf(cmd.ErrOrStderr(), "! worker list unavailable: %v\n", lerr)
-			case len(fleetWorkers) > 0:
+			case len(fleetWorkers) == 0:
+				fmt.Fprintln(w, "No unowned fleet workers. Check worker ls for active grants.")
+			default:
 				fmt.Fprintf(w, "fleet workers (every user may use them): %s\n", strings.Join(fleetWorkers, ", "))
 				fmt.Fprintln(w, "  make yours owned: lazylongarm worker add <host> --reenroll --owner <you>")
 			}
@@ -210,10 +213,10 @@ and remove the old certificate's user (` + "`lazylongarm user remove <old>`" + `
 func userInviteCommand(o *options) *cobra.Command {
 	var hubID, outPath string
 	var ttl time.Duration
-	var panel, allowFleet, yes bool
+	var panel, allowFleet, yes, canShare bool
 	var maxJobs int
 	c := &cobra.Command{
-		Use:   "invite <user>",
+		Use:   "invite [user]",
 		Short: "Add a Longarm user and write an invite: install, join and worker steps for that person",
 		Long: `Adds the user with a one-time client join code and writes an invite (Markdown)
 with everything that person needs: the binaries to download and their
@@ -222,16 +225,35 @@ no approval) and what the hub's operator can see. Nobody needs SSH access to
 anybody else's machine, and the web panel is not needed.
 
 It refuses while the hub has fleet workers (no owner): every user may use
-those. Make yours owned first, or pass --allow-fleet-workers.`,
+those. Make yours owned first, or pass --allow-fleet-workers.
+Omit the name for a guided invite. Sharing permission grants no access by itself.`,
 		Example: `  lazylongarm user invite alice --out alice-invite.md
   lazylongarm user invite alice --ttl 72h --max-jobs 8 --out alice-invite.md`,
-		Args: cobra.ExactArgs(1),
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			h, client, err := o.hubClient(hubID)
 			if err != nil {
 				return err
 			}
-			name := args[0]
+			var name string
+			if len(args) == 0 {
+				if !o.interactive(cmd) || yes {
+					return usage("provide a user name outside the wizard")
+				}
+				form, err := editInvite(cmd, ttl, maxJobs, panel, canShare, outPath)
+				if err != nil {
+					return err
+				}
+				name, ttl, maxJobs, panel, canShare, outPath = form.name, form.ttl, form.jobs, form.panel, form.share, form.path
+			} else {
+				name = args[0]
+			}
+			if !flows.ValidUserName(name) || ttl <= 0 || maxJobs < 0 {
+				return usage("expected a valid user name, positive --ttl and non-negative --max-jobs")
+			}
+			if o.json && outPath == "" {
+				return usage("--json requires --out for the private invite")
+			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 			defer cancel()
 			users, err := client.AdminUsers(ctx)
@@ -256,6 +278,10 @@ those. Make yours owned first, or pass --allow-fleet-workers.`,
 				if !users.Tenancy {
 					body += "This is the hub's first user: it separates users from now on.\n"
 				}
+				body += fmt.Sprintf("Panel: %t · Max jobs: %d (0 unlimited) · Can share: %t\n", panel, maxJobs, canShare)
+				if canShare {
+					body += sharingNotice + "\n"
+				}
 				body += fmt.Sprintf("The invite goes to %s.", map[bool]string{true: outPath + " (mode 0600)", false: "this terminal"}[outPath != ""])
 				ok, err := wizard.Confirm(cmd.Context(), "Invite "+name, body, cmd.InOrStdin(), cmd.OutOrStdout())
 				if err != nil {
@@ -265,31 +291,62 @@ those. Make yours owned first, or pass --allow-fleet-workers.`,
 					return wizard.ErrCanceled
 				}
 			}
+			var file *os.File
+			if outPath != "" {
+				file, err = os.OpenFile(outPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+				if err != nil {
+					return fmt.Errorf("reserve new invite file: %w", err)
+				}
+				defer func() {
+					if file != nil {
+						file.Close()
+						os.Remove(outPath)
+					}
+				}()
+			}
+			cancel() // The review may outlast the read timeout.
 			var quota []string
 			if maxJobs > 0 {
 				quota = append(quota, fmt.Sprintf("--max-jobs=%d", maxJobs))
 			}
-			added, err := client.AdminUserAdd(ctx, longarm.UserAddRequest{Name: name, Panel: panel, TTL: ttl, Quota: quota})
+			added, err := client.AdminUserAdd(cmd.Context(), longarm.UserAddRequest{Name: name, Panel: panel, TTL: ttl, Quota: quota})
 			if err != nil {
 				return err
 			}
 			tag := h.Version
 			if tag == "" {
-				if v, err := client.Version(ctx); err == nil && v.Version != "" {
+				if v, err := client.Version(cmd.Context()); err == nil && v.Version != "" {
 					tag = "v" + strings.TrimPrefix(v.Version, "v")
 				}
 			}
-			inv := flows.Invite{User: name, HubAddress: h.Address, Fingerprint: h.CAFingerprint, Code: added.Code,
+			inv := flows.Invite{User: name, CanShare: canShare, HubAddress: h.Address, Fingerprint: h.CAFingerprint, Code: added.Code,
 				Expires: time.Now().Add(ttl), Version: tag, Repo: release.Repo, Password: added.Password, TOTP: added.TOTP,
 				Checksums: inviteChecksums(cmd.Context(), tag)}
 			text := flows.RenderInvite(inv)
+			if outPath != "" {
+				_, err = file.WriteString(text)
+				closeErr := file.Close()
+				if err == nil {
+					err = closeErr
+				}
+				if err != nil {
+					return fmt.Errorf("write invite (user %s exists, recover with longarm admin user code %s): %w", name, name, err)
+				}
+				file = nil
+			}
+			if canShare {
+				if err := setSharing(cmd, client, name, true); err != nil {
+					if outPath == "" {
+						fmt.Fprint(cmd.OutOrStdout(), text)
+					}
+					return fmt.Errorf("user %s created, sharing unconfirmed. Retry lazylongarm --hub %s user set %s --can-share=true: %w", name, h.ID, name, err)
+				}
+			}
 			if outPath == "" {
 				fmt.Fprint(cmd.OutOrStdout(), text)
 				return nil
 			}
-			if err := os.WriteFile(outPath, []byte(text), 0o600); err != nil {
-				return fmt.Errorf("write the invite (user %s exists now; a new code: longarm admin user code %s): %w", name, name, err)
-			}
+
 			if o.json {
 				return writeJSON(cmd.OutOrStdout(), map[string]any{"user": name, "invite": outPath, "expires": inv.Expires})
 			}
@@ -303,6 +360,7 @@ those. Make yours owned first, or pass --allow-fleet-workers.`,
 	c.Flags().DurationVar(&ttl, "ttl", 24*time.Hour, "validity of the one-time join code")
 	c.Flags().BoolVar(&panel, "panel", false, "also create a web panel login for them (useful only if they can reach the panel)")
 	c.Flags().IntVar(&maxJobs, "max-jobs", 0, "quota: their active jobs in the whole fleet (0 = no limit)")
+	c.Flags().BoolVar(&canShare, "can-share", false, sharingNotice)
 	c.Flags().BoolVar(&allowFleet, "allow-fleet-workers", false, "invite although fleet workers exist (they may use them)")
 	c.Flags().BoolVarP(&yes, "yes", "y", false, "no confirmation (required when not in a terminal)")
 	return c

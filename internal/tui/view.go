@@ -428,6 +428,8 @@ func (m *Model) body(l layout) []string {
 
 func (m *Model) detailTitle() string {
 	switch m.tab {
+	case tabUsers:
+		return "Access"
 	case tabJobs:
 		return "Job · log tail"
 	case tabHub:
@@ -444,6 +446,8 @@ func (m *Model) listContent(l layout) (string, []string) {
 	in := l.list.Inner()
 	key := func(k string) string { return t.Key.Render(k) }
 	switch m.tab {
+	case tabUsers:
+		return m.usersList(l)
 	case tabPorts:
 		return m.portsList(l)
 	case tabHub:
@@ -645,6 +649,8 @@ func (p painter) fill(row string, w int) string {
 func (m *Model) detailContent(w int) ([]string, int) {
 	t := m.th
 	switch m.tab {
+	case tabUsers:
+		return m.userDetails(), 0
 	case tabPorts:
 		return m.portsDetail(), 0
 	case tabFleet:
@@ -666,6 +672,8 @@ func (m *Model) detailContent(w int) ([]string, int) {
 			m.kv("version", r.Version),
 			m.kv("path", r.Path) + t.Muted.Render("  relay = through the hub · direct = tcp endpoint"),
 			m.kv("owner", r.Owner),
+			m.kv("access", m.workerAccess(r)),
+			m.kv("isolation", r.Isolation),
 			m.kv("labels", r.LabelText()),
 			m.kv("jobs", fmt.Sprint(r.Jobs)),
 			m.kv("last seen", m.when(r.LastSeen)),
@@ -674,6 +682,12 @@ func (m *Model) detailContent(w int) ([]string, int) {
 			lines = append(lines, "",
 				m.kv("cpu", t.Meter(r.CPU, meterW)+fmt.Sprintf(" %3.0f%%", r.CPU)),
 				m.kv("memory", t.Meter(r.Mem, meterW)+fmt.Sprintf(" %3.0f%%", r.Mem)))
+		}
+		if r.InHub && r.State != "revoked" && r.State != "pending" && m.whoami != nil && r.Owner != "" && r.Owner == m.whoami.User && (m.isAdmin() || m.whoami.CanShare) {
+			lines = append(lines, "", t.Key.Render("w")+" share   "+t.Key.Render("W")+" unshare")
+			if r.Isolation == "shared" {
+				lines = append(lines, t.Warn.Render("Shared OS account · check credentials first."))
+			}
 		}
 		if r.SSHHost != "" || r.Managed {
 			managed := ""
@@ -838,7 +852,7 @@ func (m *Model) helpLines() []string {
 		lines = append(lines, k("H", "switch hub for this dashboard; D saves the current hub as default"))
 	}
 	lines = append(lines, "", t.Accent.Render("Navigation"),
-		k("1 2 3", "switch tab (also ←/→, h/l)"),
+		k("1 2 3 4 5", "switch tab (also ←/→, h/l)"),
 		k("↑↓ j k", "select; gg / G first / last"),
 		k("tab", "focus the right pane (j/k, PgUp/PgDn scroll); shift+tab back"),
 		k("y", "Fleet: copy details, SSH config, alias, IP or name; else copy log/URL"),
