@@ -324,3 +324,24 @@ func TestSSHConfigCheckOnly(t *testing.T) {
 		t.Fatal(entries, err)
 	}
 }
+
+func TestOrcaScopedDryRun(t *testing.T) {
+	const cfg = `
+[[hubs]]
+id="dev"
+mode="public"
+address="dev.example.test:7443"
+[[companions.orca]]
+hub="dev"
+worker="builder"
+worker_id="stable"
+session="orca-test"
+runtime="bundle"
+port=18080
+name="Build"
+`
+	code, out, stderr := runWith(t, cfg, companion.Tools{}, "companion", "orca", "up", "--all", "--dry-run", "--json")
+	if code != 0 || !json.Valid([]byte(out)) || !strings.Contains(out, "builder") {
+		t.Fatalf("%d %q %s", code, out, stderr)
+	}
+}

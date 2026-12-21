@@ -475,7 +475,15 @@ func forwardUpCommand(o *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if len(profiles) == 0 {
+			var restore []string
+			if waitDaemon > 0 && !dryRun && len(args) == 0 {
+				for _, v := range o.cfg.Companions.Orca {
+					if v.Login && v.Hub == selectedForwardHub(o.cfg) && (hubID == "" || hubID == v.Hub) {
+						restore = append(restore, v.Worker)
+					}
+				}
+			}
+			if len(profiles) == 0 && len(restore) == 0 {
 				if waitDaemon > 0 {
 					return nil // at login with nothing saved: not an error
 				}
@@ -568,10 +576,22 @@ func forwardUpCommand(o *options) *cobra.Command {
 					return err
 				}
 			}
+			var failures []error
 			if failed > 0 {
-				return fmt.Errorf("%s did not start", plural(failed, "forward"))
+				failures = append(failures, fmt.Errorf("%s did not start", plural(failed, "forward")))
 			}
-			return nil
+			for _, worker := range restore {
+				child := *o
+				child.json = false
+				run := &cobra.Command{}
+				run.SetContext(cmd.Context())
+				run.SetOut(cmd.ErrOrStderr())
+				run.SetErr(cmd.ErrOrStderr())
+				if err := child.runOrca(run, "up", []string{worker}, &orcaOptions{applyOptions: applyOptions{yes: true}}); err != nil {
+					failures = append(failures, fmt.Errorf("restore Orca %s: %w", worker, err))
+				}
+			}
+			return errors.Join(failures...)
 		},
 	}
 	c.Flags().BoolVar(&all, "all", false, "every saved profile of this hub (the default without names)")

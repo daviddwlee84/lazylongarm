@@ -27,6 +27,7 @@ func companionCommand(o *options) *cobra.Command {
 		Long: `lazylongarm already knows the fleet's machines, so it can set up the tools you
 use next to Longarm without retyping hosts:
 
+  orca        manage paired foreground Orca servers over Longarm
   remotes     register the machines in hc and herdr on this computer
               (over their SSH hosts, or keyless through Longarm)
   ssh-config  OpenSSH aliases longarm-<worker> through Longarm's mTLS channel
@@ -39,7 +40,7 @@ the [companions.dotfiles] table of lazylongarm's config; ssh-config settings in
 [companions.ssh]; ferry settings and the jobs it wrote in [companions.ferry].`,
 		Args: cobra.ArbitraryArgs, RunE: groupHelp,
 	}
-	c.AddCommand(companionStatusCommand(o), companionRemotesCommand(o), companionSSHConfigCommand(o), companionDotfilesCommand(o), companionFerryCommand(o))
+	c.AddCommand(orcaCommand(o), companionStatusCommand(o), companionRemotesCommand(o), companionSSHConfigCommand(o), companionDotfilesCommand(o), companionFerryCommand(o))
 	return c
 }
 
