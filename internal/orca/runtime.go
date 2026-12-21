@@ -111,7 +111,7 @@ func (s *Server) Deploy(ctx context.Context) error {
 	var archive []byte
 	if s.windows() {
 		var err error
-		archive, err = s.packageWindows()
+		archive, err = s.packageWindows(ctx)
 		if err != nil {
 			return err
 		}

@@ -106,7 +106,7 @@ func TestConflictsAndRedaction(t *testing.T) {
 	}
 	s.Resources = t.TempDir()
 	s.Artifacts = t.TempDir()
-	if _, err := s.packageWindows(); err == nil {
+	if _, err := s.packageWindows(ctx); err == nil {
 		t.Fatal("missing manifest accepted")
 	}
 }

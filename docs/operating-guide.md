@@ -1000,10 +1000,11 @@ Orca Desktop and browse a folder to add a project. Never share pairing links.
   the bundled JavaScript entry point and may need updating for new releases.
   If unavailable, pair in Desktop with the planned name and port, then retry.
 - On Windows x64 and ARM64, use an available system CLI or deploy from the
-  controller's Orca Desktop cache. The cache must contain the matching target
-  and Node archive. Use `--resources` and `--artifacts` for custom paths.
-  The Desktop manifest authenticates each file by SHA-256. A missing or stale
-  cache stops deployment. Prepare that target in Desktop and retry.
+  controller's Orca Desktop. Use `--resources` and `--artifacts` for custom
+  paths. Without a matching cache, setup assembles the target from Desktop
+  resources and downloads a pinned Node archive from nodejs.org if needed.
+  It verifies the archive and checks each file against the installed manifest.
+  For offline deployment, prepare both caches before running setup.
 - Linux x64 and ARM64 need `ss` or `netstat`. Setup uses `orca-ide` or installs
   the pinned Linux server archive with curl, sha256sum and tar on glibc hosts.
   macOS workers require an installed `orca` CLI. Check PATH in Longarm SSH.
