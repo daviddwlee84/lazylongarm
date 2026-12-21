@@ -186,6 +186,7 @@ The header shows the profile, account, role and hub address.
 | `user invite USER [--out FILE]` | add a user and write an invite with install, join and worker steps; refuses while fleet workers exist |
 | `user ls` / `user remove USER [--purge]` | users with device/worker counts and the fleet workers everyone may use; revoke a user's devices and workers |
 | `companion status` | per machine: hc / herdr registration here, chezmoi dotfiles and ferry there |
+| `companion orca` | [Set up, adopt, diagnose and reconnect Orca servers](docs/operating-guide.md#orca-servers) over loopback forwards (Fleet **O**) |
 | `companion remotes [machine…] \| --all` | register fleet machines in hc and herdr on this computer (`--transport longarm`: as `longarm-<worker>`, keyless through Longarm) |
 | `companion ssh-config [worker…] \| --all` | OpenSSH aliases `longarm-<worker>` through Longarm's mTLS channel, included from `~/.ssh/config` (`--remove` undoes it) |
 | `companion dotfiles [machine…] \| --all` | bootstrap (or `--update`) chezmoi dotfiles on fleet machines |

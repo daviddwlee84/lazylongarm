@@ -22,6 +22,7 @@ plan.
 | Check client directories, current and default hub (local only) | `lazylongarm hub list --json` |
 | Preview saving a different default | `lazylongarm hub use <id> --dry-run --json` |
 | Check SSH alias resolution without rewriting aliases | `lazylongarm companion ssh-config <worker> --check --json` |
+| Check paired Orca servers | `lazylongarm --profile <profile> companion orca status --json` and `companion orca doctor <worker>`. Check `ready` before opening projects. Preview `setup` or `adopt` with `--dry-run`. Never print pairing links. |
 | Preview a hub install | `lazylongarm hub setup --host <ssh-alias> --address <dns-or-ip> [--cloud azure\|none] --dry-run --json` |
 | Apply it (after the user approved the plan) | same flags plus `--yes --json` |
 | Preview adding a worker | `lazylongarm worker add <ssh-alias> [--name N] [--label k=v] [--service system\|user] --dry-run --json` |
