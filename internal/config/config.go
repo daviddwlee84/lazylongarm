@@ -166,9 +166,10 @@ type Target struct {
 // Companions configures the tools lazylongarm sets up next to Longarm on
 // fleet machines. Personal values (repository, bundles) live only here.
 type Companions struct {
-	Dotfiles Dotfiles `toml:"dotfiles,omitempty"`
-	SSH      SSH      `toml:"ssh,omitempty"`
-	Ferry    Ferry    `toml:"ferry,omitempty"`
+	Orca     []OrcaServer `toml:"orca,omitempty"`
+	Dotfiles Dotfiles     `toml:"dotfiles,omitempty"`
+	SSH      SSH          `toml:"ssh,omitempty"`
+	Ferry    Ferry        `toml:"ferry,omitempty"`
 }
 
 // Ferry configures `lazylongarm companion ferry`: bulk transfers between
@@ -364,6 +365,16 @@ func (c *Config) Validate() error {
 	}
 	if err := validateForwards(c.Forwards, hubs); err != nil {
 		return err
+	}
+	if err := validateOrca(c.Companions.Orca, hubs); err != nil {
+		return err
+	}
+	for _, s := range c.Companions.Orca {
+		for _, f := range c.Forwards {
+			if s.Port == f.LocalPort() {
+				return fmt.Errorf("Orca port reserved by forward %s", f.Name)
+			}
+		}
 	}
 	return validateMounts(c.Mounts, hubs)
 }
