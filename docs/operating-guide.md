@@ -969,3 +969,70 @@ on loopback unless you choose `hub panel-access tailnet` (your tailnet only) or
 `public` (the login page on the Internet: password + TOTP are then the only
 barrier to an admin-level UI), uses one-time 15-minute codes passed over stdin,
 verifies downloads against `SHA256SUMS`, and records only non-secret values.
+
+## Orca servers
+
+Select an owned worker in Fleet and press **O**, or use the CLI below. Use
+the same client profile for every command. One registration belongs to one
+profile and worker ID. The local environment name and loopback port must be
+unique across profiles. A normal SSH shell alone does not register a server.
+
+```sh
+lazylongarm --profile dev companion orca setup builder --dry-run
+lazylongarm --profile dev companion orca setup builder --yes
+lazylongarm --profile dev companion orca status --json
+lazylongarm --profile dev companion orca doctor builder
+lazylongarm --profile dev companion orca up --all --yes
+```
+
+Setup chooses a stable session and port. Override them on the first run with
+`--session`, `--port` and `--name`. It checks the worker owner, session command,
+local and remote ports and saved environments. It starts a foreground server
+under Longarm with a private profile and forwards the same loopback port.
+Pairing goes over stdin to the installed Desktop CLI using Node. Orca keeps
+the credentials. A successful authenticated project list, even an empty one,
+is required for readiness. Check **Settings → Remote hosts → Servers** in
+Orca Desktop and browse a folder to add a project. Never share pairing links.
+
+### Runtime requirements
+
+- Install Orca Desktop with its CLI and Node on the controller. Pairing uses
+  the bundled JavaScript entry point and may need updating for new releases.
+  If unavailable, pair in Desktop with the planned name and port, then retry.
+- On Windows x64 and ARM64, use an available system CLI or deploy from the
+  controller's Orca Desktop cache. The cache must contain the matching target
+  and Node archive. Use `--resources` and `--artifacts` for custom paths.
+  The Desktop manifest authenticates each file by SHA-256. A missing or stale
+  cache stops deployment. Prepare that target in Desktop and retry.
+- Linux x64 and ARM64 need `ss` or `netstat`. Setup uses `orca-ide` or installs
+  the pinned Linux server archive with curl, sha256sum and tar on glibc hosts.
+  macOS workers require an installed `orca` CLI. Check PATH in Longarm SSH.
+- `--runtime bundle` selects the private deployment instead of a system CLI.
+  Rerun setup after a partial failure. Inspect an existing destination before
+  replacing anything. Setup never upgrades an existing bundle.
+
+### Existing servers and recovery
+
+```sh
+lazylongarm --profile dev companion orca adopt builder --name Build --port 18080 --dry-run
+lazylongarm --profile dev companion orca adopt builder --name Build --port 18080 --yes
+```
+
+Adoption verifies the exact running command, forward, pairing and project
+access before saving. The default legacy layout is a Windows `orca-server`
+session under `~/.orca-longarm`. Other sessions require matching `--runtime`
+and `--session`. An arbitrary external command cannot be adopted. `up` can
+restart the known legacy command and recreate a missing forward. It never
+rotates credentials. Start other external sessions separately.
+
+Use `setup --login` or `adopt --login` to opt into the selected profile's
+existing daemon login service (`forward up --wait-daemon`). This does not
+install a service. Use `--login=false` to opt out. If a worker is offline,
+restore Longarm connectivity and retry `up` for that worker. For a stale
+pairing, review the saved endpoint in Orca before removing it and running
+setup again.
+
+`down WORKER` stops owned resources. `remove WORKER` also deletes the
+registration. Adopted services reject down and remove only forgets them.
+Both operations retain the remote profile, runtime and Orca pairing.
+Revocation is a separate action in Orca. Preview changes with `--dry-run`.

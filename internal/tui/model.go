@@ -1182,6 +1182,7 @@ func (m *Model) actions() []action {
 			action{"ssh-config", "set up SSH alias", []string{"S"}, live && !m.toolBusy && companion.ValidWorkerName(row.Name) == nil, func() tea.Cmd {
 				return m.runTool("SSH alias for "+row.Name, "companion", "ssh-config", row.Name)
 			}},
+			action{"orca", "Orca server", []string{"O"}, live && !m.toolBusy && companion.ValidWorkerName(row.Name) == nil, func() tea.Cmd { return m.runTool("Orca on "+row.Name, "companion", "orca", "manage", row.Name) }},
 			action{"remotes", "hc/herdr remote", []string{"R"}, ok && row.SSHHost != "" && !m.toolBusy, func() tea.Cmd {
 				return m.runTool("Register "+row.Name+" in hc/herdr", "companion", "remotes", row.Name)
 			}},
